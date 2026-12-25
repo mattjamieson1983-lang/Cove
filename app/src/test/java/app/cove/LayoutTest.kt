@@ -1,0 +1,48 @@
+package app.cove
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import java.io.File
+import java.time.Duration
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w392dp-h844dp-xxhdpi")
+class LayoutTest {
+    @Test fun home() = render(392, 844, "home")
+
+    @Test @Config(qualifiers = "w320dp-h640dp-night-xxhdpi")
+    fun compact() = render(320, 640, "compact")
+
+    private fun render(w: Int, h: Int, name: String) {
+        Robolectric.buildActivity(MainActivity::class.java).use { controller ->
+            val activity = controller.setup().get()
+            val root = activity.window.decorView
+            val density = activity.resources.displayMetrics.density
+            val width = (w * density).toInt()
+            val height = (h * density).toInt()
+            repeat(3) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, width, height)
+            }
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            val file = File("build/screenshots/$name.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            (activity.application as CoveApp).downloads.close()
+        }
+    }
+}

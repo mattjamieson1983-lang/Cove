@@ -1,0 +1,82 @@
+# Cove
+
+Cove is a native Android interface for [gallery-dl](https://codeberg.org/mikf/gallery-dl). It takes design cues from [Seal](https://github.com/JunkFood02/Seal) and uses original artwork. The Kotlin and Jetpack Compose app embeds Python 3.12 through Chaquopy. Downloads run on the device.
+
+<p>
+  <img src="docs/screenshots/home.png" width="30%" alt="Cove home screen">
+  <img src="docs/screenshots/settings.png" width="30%" alt="Settings and gallery-dl update controls">
+  <img src="docs/screenshots/dark.png" width="30%" alt="Cove in dark mode">
+</p>
+
+## Install and use
+
+Use Android 10 or newer. Choose one installer from the release files.
+
+| File | Intended device |
+| --- | --- |
+| `Cove-arm64.apk` | Most recent Android phones and tablets, 15.3 MB |
+| `Cove-1.0.0.apk` | ARM64 and x86-64 devices, including emulators, 40.2 MB |
+| `Cove-Android.zip` | Same universal APK in a 20.2 MB archive. Extract it before installation. |
+
+Open the APK on the phone, or install it with `adb install Cove-arm64.apk`. Both APKs are optimized builds signed with the same development key for local testing. Use your own persistent signing key for distribution. Changing the app signing key generally requires uninstalling the previous build and removes its private history and module.
+
+1. Share a link to Cove, paste one from the clipboard, or type it in the Gallery link field. Sharing fills the field for review.
+2. Choose all media, images or videos in **Download options**. A blank maximum saves all matching files. The maximum counts successfully saved items across a gallery and its child galleries.
+3. Tap **Download**. You can queue more links while the foreground service works. Notification permission is optional.
+4. Tap a transfer to see its status, open its files, copy the link, cancel or retry. Files go to **Downloads/Cove**, grouped by host by default. Removing history leaves saved files in place.
+
+Public links and direct media URLs supported by the bundled extractors are the intended use. See [supported sites](https://gdl-org.github.io/docs/supportedsites.html). Some sites require accounts, browser cookies, additional programs or APIs. This build does not include a sign-in flow, yt-dlp or FFmpeg. File type filtering uses extensions. A retry starts from the beginning and may save additional copies. Cancellation is cooperative and may wait for an in-flight request. Android can limit long background transfers. Interrupted work stays visible for manual retry.
+
+## Updating gallery-dl
+
+Open **Settings → gallery-dl → Check for updates**. Select **Install** when a compatible newer version appears. To undo an upgrade, choose **Restore bundled version**. No APK update or app restart is needed. Cove ships with gallery-dl 1.32.23.
+
+- The updater contacts the fixed PyPI project over HTTPS on request. It accepts stable, non-yanked pure-Python wheels served by files.pythonhosted.org. It checks runtime and dependency compatibility, download size, the SHA-256 digest published by PyPI and the wheel structure.
+- A verified wheel stays in app-private, non-backed-up storage. Python imports it directly. The updater checks the package version, module path and basic extractor API before atomically switching the active manifest. The switch waits for the current job. A failed preflight keeps the old installation.
+- The bundled copy always remains in the APK. A newer bundled release supersedes an older installed wheel. Corrupt installations are deactivated and can be checked again in Settings.
+- This model trusts PyPI and the gallery-dl publisher. A package digest checks integrity against PyPI metadata. It is not an independent publisher signature. Updated Python code runs with Cove’s privileges. New native dependencies or Python changes require an APK update.
+
+## Data and permissions
+
+The app stores URLs, status, options and file references in a private SQLite database. Treat URLs with access tokens as sensitive. Completed media goes into shared storage using MediaStore. Temporary files live in app cache. The app reads clipboard text only on Paste. Internet access is used for the selected media sources and manual update checks. There is no analytics service.
+
+## Build
+
+Install JDK 17, Python 3.12, Android SDK platform 35, platform-tools and build-tools 35.0.0. Set `ANDROID_HOME` or create `local.properties` with `sdk.dir`. Use Android Studio to open this folder, or run the Gradle wrapper. The initial build needs repository and Python package access.
+
+```sh
+./gradlew assembleDebug testDebugUnitTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease
+```
+
+For the smaller phone build, use `./gradlew assembleRelease -Parm64Only=true`. This omits the x86-64 runtime and compresses native libraries. Both build commands use the same output path. Copy the first output elsewhere before building the second.
+
+Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your own key using Android Studio or apksigner. Release builds shrink the Android code and keep the Python callback methods through AndroidX's Keep annotation.
+
+## Verification
+
+Robolectric tests cover the queue, history recovery and rendering at two phone sizes. Rendered PNG files are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install gallery-dl==1.32.23 requests==2.32.5 packaging==25.0
+PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v
+```
+
+The default suite runs the actual gallery-dl downloader against a temporary loopback fixture. For an optional end-to-end PyPI upgrade, start with an earlier version in that virtual environment and enable the live test. This downloads and imports the current official release in a temporary directory and checks rollback. It leaves the installed virtual environment version unchanged.
+
+```sh
+python -m pip install gallery-dl==1.32.22
+COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v
+```
+
+## Project layout and licensing
+
+- `app/src/main/java/app/cove` contains the Compose screens, SQLite queue, foreground service, MediaStore publishing and Python bindings.
+- `app/src/main/python/downloader.py` runs gallery-dl jobs and relays file and progress events to Kotlin.
+- `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
+- `app/src/main/res/drawable` contains the original vector illustrations and icons.
+
+Cove is provided under GPL-2.0-only. See [LICENSE](LICENSE). gallery-dl is copyright Mike Fährmann and contributors under GPL-2.0-only. Its license is included in the app, and the unmodified Python sources are packaged in the APK under `assets/chaquopy/requirements-common.imy` (ZIP format). Other dependencies retain their respective licenses.

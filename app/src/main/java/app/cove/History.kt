@@ -1,0 +1,180 @@
+package app.cove
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.text.format.DateUtils
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import coil.compose.SubcomposeAsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private enum class Filter(val label: String) { ALL("All"), ACTIVE("Active"), FINISHED("Finished") }
+
+@Composable
+fun History(rows: List<Transfer>, back: () -> Unit, select: (Long) -> Unit) {
+    var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
+    val visible = rows.filter { filter == Filter.ALL || it.phase.active == (filter == Filter.ACTIVE) }
+    Column(Modifier.fillMaxSize()) {
+        PageHeader("Downloads", back)
+        Choices(Filter.entries, filter, { it.label }) { filter = it }
+        Spacer(Modifier.height(20.dp))
+        LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
+            if (visible.isEmpty()) item { EmptyHistory(if (filter == Filter.ALL) null else filter.label.lowercase()) }
+            items(visible, key = { it.id }) { item -> TransferRow(item) { select(item.id) } }
+        }
+    }
+}
+
+@Composable
+fun EmptyHistory(filter: String? = null) {
+    Row(Modifier.fillMaxWidth().background(colors.surfaceContainerLow, softCorners).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp, 38.dp).rotate(-14f).offset((-4).dp, (-3).dp)
+                .background(colors.primary.copy(alpha = .23f), RoundedCornerShape(8.dp)))
+            Box(Modifier.size(46.dp, 40.dp).rotate(9f).offset(3.dp, 4.dp)
+                .background(colors.primaryContainer, RoundedCornerShape(8.dp))
+                .border(1.5.dp, colors.primary, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Landscape, null, Modifier.size(32.dp), tint = colors.primary)
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text(if (filter == null) "No downloads yet" else "No $filter downloads", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            if (filter == null) Text("Your galleries will appear here.", color = colors.onSurfaceVariant,
+                fontSize = 14.sp, lineHeight = 19.sp)
+        }
+    }
+}
+
+@Composable
+private fun Thumbnail(uri: String, size: Dp = 54.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(colors.surfaceContainer),
+        contentAlignment = Alignment.Center) {
+        val icon: @Composable () -> Unit = {
+            Icon(Icons.Outlined.PhotoLibrary, null, Modifier.size(25.dp), tint = colors.primary)
+        }
+        if (uri.isEmpty()) icon()
+        else SubcomposeAsyncImage(uri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            error = { Box(contentAlignment = Alignment.Center) { icon() } })
+    }
+}
+
+@Composable
+private fun Progress(item: Transfer) {
+    val progress = item.fraction
+    if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
+}
+
+@Composable
+fun TransferRow(item: Transfer, click: () -> Unit) {
+    val tint = when (item.phase) {
+        Phase.FAILED -> colors.error
+        Phase.QUEUED, Phase.CANCELLED, Phase.STOPPING -> colors.onSurfaceVariant
+        else -> colors.primary
+    }
+    Row(Modifier.fillMaxWidth().clip(softCorners).clickable(onClick = click).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Thumbnail(item.cover)
+        Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+            Text(item.host, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            val percent = item.fraction?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
+            Text("${item.phase.title} · ${item.fileCount}$percent", color = tint, fontSize = 14.sp)
+            if (item.phase == Phase.RUNNING) {
+                Spacer(Modifier.height(6.dp))
+                Progress(item)
+            }
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -> Unit) {
+    val context = LocalContext.current
+    val files by produceState(emptyList<SavedFile>(), item.id, item.count) {
+        value = withContext(Dispatchers.IO) { downloads.files(item.id) }
+    }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface) {
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 22.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        SectionTitle(item.host)
+                        Text(DateUtils.getRelativeTimeSpanString(item.created).toString(), color = colors.onSurfaceVariant,
+                            fontSize = 14.sp)
+                    }
+                    IconButton({
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("Gallery link", item.url))
+                        if (android.os.Build.VERSION.SDK_INT < 33) context.message("Link copied")
+                    }) { Icon(Icons.Outlined.ContentCopy, "Copy link") }
+                    if (!item.phase.active) IconButton({ confirm = true }) {
+                        Icon(Icons.Outlined.DeleteOutline, "Remove from history")
+                    }
+                }
+                Text(item.url, Modifier.padding(vertical = 12.dp), color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, softCorners).padding(16.dp)) {
+                    Text("${item.phase.title} · ${item.fileCount}", fontWeight = FontWeight.SemiBold)
+                    Text(item.options.summary, fontSize = 14.sp)
+                    Text(item.directory.replaceFirst("Download/", "Downloads/"), fontSize = 14.sp)
+                    if (item.reason.isNotBlank()) Text(item.reason, Modifier.padding(top = 8.dp),
+                        color = colors.error, style = MaterialTheme.typography.bodyMedium)
+                    if (item.phase == Phase.RUNNING) {
+                        Spacer(Modifier.height(12.dp))
+                        Progress(item)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                if (item.phase.active) {
+                    ActionButton(if (item.phase == Phase.STOPPING) "Stopping…" else "Cancel download",
+                        Icons.Rounded.Close, { downloads.cancel(item.id) }, item.phase != Phase.STOPPING)
+                } else {
+                    ActionButton(if (item.phase == Phase.COMPLETE) "Download again" else "Retry",
+                        Icons.Rounded.Refresh, again)
+                }
+                if (files.isNotEmpty()) {
+                    Spacer(Modifier.height(20.dp))
+                    SectionTitle("Saved files")
+                }
+            }
+            items(files, key = { it.uri }) { file ->
+                Row(Modifier.fillMaxWidth().clickable { context.view(file.uri, file.type) }.padding(vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Thumbnail(file.uri, 42.dp)
+                    Text(file.name, Modifier.weight(1f).padding(horizontal = 12.dp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open file", Modifier.size(20.dp), tint = colors.primary)
+                }
+            }
+        }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("Remove from history?") },
+        text = { Text("Files already saved to Downloads will stay on your device.") },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+        confirmButton = { TextButton({ downloads.forget(item.id); close() }) { Text("Remove", color = colors.error) } })
+}

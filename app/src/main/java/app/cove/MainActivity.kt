@@ -1,0 +1,322 @@
+package app.cove
+
+import android.Manifest
+import android.content.*
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+
+private val light = lightColorScheme(
+    primary = Color(0xFF006B61), onPrimary = Color.White,
+    primaryContainer = Color(0xFFDBF3EC), onPrimaryContainer = Color(0xFF005C52),
+    secondaryContainer = Color(0xFFE2F2EB), onSecondaryContainer = Color(0xFF105F55),
+    background = Color(0xFFF8FAF7), surface = Color(0xFFF8FAF7),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF0F4F1),
+    surfaceContainer = Color(0xFFEBF2EE), surfaceContainerHigh = Color(0xFFE4EEEA),
+    onSurface = Color(0xFF152C2B), onSurfaceVariant = Color(0xFF536764),
+    outline = Color(0xFF7B908B), outlineVariant = Color(0xFFD0DCD7)
+)
+private val dark = darkColorScheme(
+    primary = Color(0xFF81DAC6), onPrimary = Color(0xFF003830),
+    primaryContainer = Color(0xFF17443E), onPrimaryContainer = Color(0xFFADF0E2),
+    secondaryContainer = Color(0xFF20453F), onSecondaryContainer = Color(0xFFB2F0E3),
+    background = Color(0xFF101918), surface = Color(0xFF101918),
+    surfaceContainerLowest = Color(0xFF192422), surfaceContainerLow = Color(0xFF1B2927),
+    surfaceContainer = Color(0xFF22312F), surfaceContainerHigh = Color(0xFF283C39),
+    onSurface = Color(0xFFECF5F1), onSurfaceVariant = Color(0xFFB0C7C0),
+    outline = Color(0xFF91A6A1), outlineVariant = Color(0xFF39514E)
+)
+val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
+val softCorners = RoundedCornerShape(18.dp)
+const val SITES = "https://gdl-org.github.io/docs/supportedsites.html"
+
+class MainActivity : ComponentActivity() {
+    private val incoming = MutableStateFlow<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) readShare(intent)
+        enableEdgeToEdge()
+        setContent {
+            val share by incoming.collectAsStateWithLifecycle()
+            Cove(application as CoveApp, share, { incoming.value = null }) { isDark ->
+                val style = if (isDark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readShare(intent)
+    }
+
+    private fun readShare(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND) {
+            incoming.value = extractLink(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
+                ?: ""
+        }
+    }
+}
+
+fun Context.message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+fun Context.view(uri: String, type: String? = null) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            if (type == null) data = Uri.parse(uri)
+            else {
+                setDataAndType(Uri.parse(uri), type)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        startActivity(intent)
+    } catch (e: Exception) {
+        message("Couldn’t open this item. Check that it exists and a viewer is installed.")
+    }
+}
+
+enum class Appearance { System, Light, Dark }
+private enum class Page { HOME, HISTORY, SETTINGS }
+
+@Composable
+fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { app.getSharedPreferences("options", Context.MODE_PRIVATE) }
+    var theme by remember { mutableStateOf(Appearance.valueOf(prefs.getString("theme", "System")!!)) }
+    val isDark = theme == Appearance.Dark || theme == Appearance.System && isSystemInDarkTheme()
+    LaunchedEffect(isDark) { setBars(isDark) }
+    var options by remember {
+        mutableStateOf(Options(Media.valueOf(prefs.getString("media", "ALL")!!),
+            prefs.getInt("limit", 0), prefs.getBoolean("bySite", true)))
+    }
+    val rows by app.downloads.items.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var link by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf("") }
+    var showOptions by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable { mutableStateOf<Long?>(null) }
+    val focus = LocalFocusManager.current
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val enqueue = { url: String, settings: Options ->
+        DownloadService.enqueue(context, url, settings)
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked", false) &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("asked", true).apply()
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(shared) {
+        if (shared != null) {
+            page = Page.HOME
+            selection = null
+            showOptions = false
+            link = shared
+            error = if (shared.isEmpty()) "No gallery link in the shared text." else ""
+            consume()
+        }
+    }
+    BackHandler(page != Page.HOME && !showOptions && selection == null) { page = Page.HOME }
+    MaterialTheme(colorScheme = if (isDark) dark else light) {
+        Surface(Modifier.fillMaxSize(), color = colors.surface) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 22.dp)) {
+                    when (page) {
+                        Page.HOME -> Home(link, error, options, rows,
+                            edit = { link = it; error = "" },
+                            paste = {
+                                val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                                val pasted = extractLink(clip?.getItemAt(0)?.text?.toString().orEmpty())
+                                if (pasted == null) error = "No gallery link on the clipboard."
+                                else { link = pasted; error = "" }
+                            },
+                            configure = { focus.clearFocus(); showOptions = true },
+                            settings = { page = Page.SETTINGS },
+                            history = { page = Page.HISTORY },
+                            select = { selection = it },
+                            download = {
+                                val url = extractLink(link.trim())
+                                if (url == null || link.trim().any { it.isWhitespace() }) {
+                                    error = "Enter one HTTP or HTTPS gallery link."
+                                } else {
+                                    focus.clearFocus()
+                                    enqueue(url, options)
+                                    link = ""
+                                    error = ""
+                                }
+                            })
+                        Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it })
+                        Page.SETTINGS -> Settings(app.engine, options, theme, {
+                            theme = it
+                            prefs.edit().putString("theme", it.name).apply()
+                        }, { showOptions = true }, { page = Page.HOME })
+                    }
+                }
+            }
+        }
+        if (showOptions) OptionsSheet(options, { showOptions = false }) {
+            options = it
+            prefs.edit().putString("media", it.media.name).putInt("limit", it.limit)
+                .putBoolean("bySite", it.bySite).apply()
+            showOptions = false
+        }
+        rows.firstOrNull { it.id == selection }?.let { item ->
+            Details(item, app.downloads, { selection = null }) {
+                enqueue(item.url, item.options)
+                selection = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun Home(
+    link: String, error: String, options: Options, rows: List<Transfer>,
+    edit: (String) -> Unit, paste: () -> Unit, configure: () -> Unit,
+    settings: () -> Unit, history: () -> Unit, select: (Long) -> Unit, download: () -> Unit
+) {
+    val context = LocalContext.current
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().height(80.dp), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.ic_cove), null, Modifier.size(38.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Cove", fontSize = 29.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                IconButton(settings, colors = IconButtonDefaults.iconButtonColors(containerColor = colors.surfaceContainer)) {
+                    Icon(Icons.Outlined.Settings, "Settings")
+                }
+            }
+            Image(painterResource(R.drawable.coast), null,
+                Modifier.fillMaxWidth().aspectRatio(800f / 346).clip(RoundedCornerShape(24.dp)),
+                contentScale = ContentScale.Crop)
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("Gallery link", Modifier.weight(1f))
+                TextButton({ context.view(SITES) }, contentPadding = PaddingValues(4.dp)) {
+                    Text("Supported sites", fontSize = 13.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.NorthEast, null, Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(link, { edit(it.take(8192)) },
+                Modifier.fillMaxWidth().heightIn(min = 62.dp),
+                placeholder = { Text("Enter a URL", color = colors.onSurfaceVariant) },
+                singleLine = true, isError = error.isNotEmpty(), shape = softCorners,
+                textStyle = TextStyle(fontSize = 16.sp, color = colors.onSurface),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { download() }),
+                leadingIcon = { Icon(Icons.Rounded.Link, null, tint = colors.onSurfaceVariant) },
+                trailingIcon = {
+                    if (link.isEmpty()) {
+                        FilledTonalButton(paste, Modifier.padding(end = 10.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
+                            Icon(Icons.Outlined.ContentPaste, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Paste", fontWeight = FontWeight.SemiBold)
+                        }
+                    } else IconButton({ edit("") }) { Icon(Icons.Rounded.Close, "Clear link") }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = colors.outlineVariant,
+                    focusedContainerColor = colors.surfaceContainerLowest,
+                    unfocusedContainerColor = colors.surfaceContainerLowest
+                ))
+            if (error.isNotEmpty()) Text(error, Modifier.padding(top = 6.dp), color = colors.error, fontSize = 14.sp)
+            Spacer(Modifier.height(10.dp))
+            OptionRow(Icons.Rounded.Tune, "Download options", options.summary, configure)
+            Spacer(Modifier.height(14.dp))
+            ActionButton("Download", Icons.Rounded.FileDownload, download)
+            Spacer(Modifier.height(26.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("Recent downloads", Modifier.weight(1f))
+                TextButton(history, contentPadding = PaddingValues(4.dp)) {
+                    Text("View all")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(17.dp))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (rows.isEmpty()) EmptyHistory()
+        }
+        val recent = rows.sortedByDescending { it.phase == Phase.RUNNING }.take(3)
+        items(recent.size, key = { recent[it].id }) { index ->
+            TransferRow(recent[index]) { select(recent[index].id) }
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(label: String, modifier: Modifier = Modifier) {
+    Text(label, modifier, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-.5).sp, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+fun ActionButton(label: String, icon: ImageVector, click: () -> Unit, enabled: Boolean = true) {
+    Button(click, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = softCorners, enabled = enabled) {
+        Icon(icon, null, Modifier.size(23.dp))
+        Spacer(Modifier.width(9.dp))
+        Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun OptionRow(icon: ImageVector, title: String, subtitle: String, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(softCorners).clickable(onClick = click)
+        .padding(horizontal = 5.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(43.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = colors.onPrimaryContainer)
+        }
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Text(subtitle, fontSize = 14.sp, color = colors.onSurfaceVariant)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun PageHeader(title: String, back: () -> Unit) {
+    Row(Modifier.height(76.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        Text(title, Modifier.padding(start = 6.dp), fontSize = 25.sp, fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-.6).sp)
+    }
+}
