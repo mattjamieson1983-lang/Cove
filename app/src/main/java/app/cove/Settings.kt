@@ -1,7 +1,9 @@
 package app.cove
 
+import android.os.Build
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -13,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
@@ -20,7 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun Settings(
-    engine: Engine, options: Options, theme: Appearance, change: (Appearance) -> Unit,
+    engine: Engine, options: Options, theme: AppearanceSettings, change: (AppearanceSettings) -> Unit,
     configure: () -> Unit, back: () -> Unit
 ) {
     val context = LocalContext.current
@@ -30,10 +33,22 @@ fun Settings(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", back)
         EnginePanel(status, engine::manage)
+        OptionRow(Icons.Outlined.VideoLibrary, "yt-dlp " + BuildConfig.YT_DLP_VERSION,
+            if (engine.hasFfmpeg) "FFmpeg stream merging available" else "Single-stream downloads",
+            { context.view("https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md") })
         Spacer(Modifier.height(26.dp))
         SectionTitle("Appearance")
         Spacer(Modifier.height(12.dp))
-        Choices(Appearance.entries, theme, { it.name }, change)
+        Choices(Appearance.entries, theme.mode, { it.name }) { change(theme.copy(mode = it)) }
+        Spacer(Modifier.height(8.dp))
+        val dynamicSupported = Build.VERSION.SDK_INT >= 31
+        AppearanceSwitch("Wallpaper colors", if (dynamicSupported) "Use Android's dynamic palette" else "Requires Android 12 or newer",
+            theme.wallpaperColors && dynamicSupported, enabled = dynamicSupported) {
+            change(theme.copy(wallpaperColors = it))
+        }
+        AppearanceSwitch("OLED black", "Use a pure black background in dark mode", theme.oledBlack) {
+            change(theme.copy(oledBlack = it))
+        }
         Spacer(Modifier.height(26.dp))
         SectionTitle("Downloads")
         Spacer(Modifier.height(4.dp))
@@ -48,12 +63,12 @@ fun Settings(
         }
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = colors.outlineVariant)
         OptionRow(Icons.Outlined.Language, "Supported sites", "gallery-dl documentation", { context.view(SITES) })
-        OptionRow(Icons.Outlined.Info, "About Cove", "Version 1.0.0  ·  Licenses", { showLicense = true })
+        OptionRow(Icons.Outlined.Info, "About Cove", "Version " + BuildConfig.VERSION_NAME + "  ·  Licenses", { showLicense = true })
         Spacer(Modifier.height(22.dp))
     }
 
     if (showLicense) {
-        AlertDialog(onDismissRequest = { showLicense = false }, title = { Text("Cove 1.0.0") },
+        AlertDialog(onDismissRequest = { showLicense = false }, title = { Text("Cove " + BuildConfig.VERSION_NAME) },
             text = {
                 val license = remember {
                     context.assets.open("gallery-dl-LICENSE.txt").bufferedReader().use { it.readText() }
@@ -63,9 +78,30 @@ fun Settings(
                     Spacer(Modifier.height(14.dp))
                     Text("gallery-dl © Mike Fährmann and contributors. Distributed under the GNU GPL version 2.")
                     TextButton({ context.view("https://codeberg.org/mikf/gallery-dl") }) { Text("gallery-dl source") }
+                    TextButton({ context.view("https://github.com/yt-dlp/yt-dlp") }) { Text("yt-dlp source and licenses") }
+                    if (engine.hasFfmpeg) {
+                        Text("FFmpeg is distributed under the GNU LGPL v2.1 or later.")
+                        TextButton({ context.view("https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz") }) {
+                            Text("FFmpeg 8.1.4 source")
+                        }
+                    }
                     Text(license, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }, confirmButton = { TextButton({ showLicense = false }) { Text("Close") } })
+    }
+}
+
+@Composable
+private fun AppearanceSwitch(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true,
+    change: (Boolean) -> Unit
+) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
+        .padding(horizontal = 5.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Text(subtitle, fontSize = 14.sp, color = colors.onSurfaceVariant)
+        }
+        Switch(checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -142,9 +178,11 @@ fun <T> Choices(items: List<T>, current: T, title: (T) -> String, select: (T) ->
 @Composable
 fun OptionsSheet(options: Options, close: () -> Unit, save: (Options) -> Unit) {
     var media by rememberSaveable { mutableStateOf(options.media) }
+    var backend by rememberSaveable { mutableStateOf(options.backend) }
     var maximum by rememberSaveable { mutableStateOf(options.limit.takeIf { it > 0 }?.toString().orEmpty()) }
     var bySite by rememberSaveable { mutableStateOf(options.bySite) }
     val valid = maximum.isEmpty() || (maximum.toIntOrNull() ?: 0) > 0
+    val compatible = media != Media.IMAGES || backend != Backend.VIDEO
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).imePadding()) {
@@ -155,6 +193,17 @@ fun OptionsSheet(options: Options, close: () -> Unit, save: (Options) -> Unit) {
             Text("Media type", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             Choices(Media.entries, media, { it.title }) { media = it }
+            Spacer(Modifier.height(22.dp))
+            Text("Download engine", fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(10.dp))
+            Choices(Backend.entries, backend, { it.title }) { backend = it }
+            if (!compatible) {
+                Text("Choose Auto or gallery-dl for images.", color = colors.error)
+            } else if (backend == Backend.AUTO) {
+                Text("Auto uses yt-dlp when gallery-dl has no extractor for a link.",
+                    Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(maximum, { value -> maximum = value.filter { it in '0'..'9' }.take(6) },
                 Modifier.fillMaxWidth(), label = { Text("Maximum files") },
@@ -175,7 +224,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, save: (Options) -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
             ActionButton("Save options", Icons.Rounded.Check,
-                { save(Options(media, maximum.toIntOrNull() ?: 0, bySite)) }, valid)
+                { save(Options(media, maximum.toIntOrNull() ?: 0, bySite, backend)) }, valid && compatible)
             Spacer(Modifier.height(24.dp))
         }
     }

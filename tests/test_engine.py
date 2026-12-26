@@ -3,10 +3,13 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from functools import partial
+from http.server import BaseHTTPRequestHandler, HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -44,6 +47,11 @@ class LocalImage(BaseHTTPRequestHandler):
         pass
 
 
+class LocalVideo(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
 class EngineTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -58,6 +66,43 @@ class EngineTests(unittest.TestCase):
     def test_validation(self):
         self.assertIn("HTTP", self.run_job("file:///etc/profile"))
         self.assertIn("Unsupported", self.run_job("https://example.org/unknown/"))
+
+    def test_auto_does_not_fallback_when_gallery_extractor_fails(self):
+        with patch.object(downloader, "_video_download") as video:
+            issue = downloader.download(str(self.root), str(self.folder),
+                                        "http://127.0.0.1:1/test.png", "ALL", 1,
+                                        self.listener, "AUTO")
+            self.assertTrue(issue)
+            video.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Host FFmpeg needed")
+    def test_auto_downloads_and_merges_dash(self):
+        fixture = self.folder / "fixture"
+        fixture.mkdir()
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=128x96:d=1:r=12",
+            "-f", "lavfi", "-i", "anullsrc", "-t", "1", "-c:v", "mpeg4",
+            "-c:a", "aac", "-f", "dash", "stream.mpd",
+        ], cwd=fixture, check=True, timeout=20)
+        with HTTPServer(("127.0.0.1", 0), partial(LocalVideo, directory=fixture)) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/stream.mpd"
+                result = downloader.download(str(self.root), str(self.folder), url, "VIDEOS", 1,
+                                             self.listener, "AUTO", shutil.which("ffmpeg"))
+                self.assertEqual("", result)
+                self.assertEqual(1, len(self.listener.saved))
+                streams = subprocess.run([
+                    "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                    "-of", "json", "pipe:0",
+                ], input=self.listener.saved[0], capture_output=True, check=True, timeout=20)
+                self.assertEqual({"audio", "video"},
+                                 {s["codec_type"] for s in json.loads(streams.stdout)["streams"]})
+                self.assertEqual([], list(self.folder.glob("*.mp4")))
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_real_directlink_filter_cancel_and_limit(self):
         with HTTPServer(("127.0.0.1", 0), LocalImage) as server:

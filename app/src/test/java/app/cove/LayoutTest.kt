@@ -2,14 +2,17 @@ package app.cove
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.content.Context
 import android.os.Looper
 import android.view.View
 import java.io.File
 import java.time.Duration
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -23,7 +26,16 @@ class LayoutTest {
     @Test @Config(qualifiers = "w320dp-h640dp-night-xxhdpi")
     fun compact() = render(320, 640, "compact")
 
-    private fun render(w: Int, h: Int, name: String) {
+    @Test fun darkWallpaperThemeKeepsBlackBackground() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("options", Context.MODE_PRIVATE)
+            .edit().putString("theme", "Dark").putBoolean("wallpaperColors", true)
+            .putBoolean("oledBlack", true).commit()
+        render(392, 844, "oled") { bitmap ->
+            assertEquals(android.graphics.Color.BLACK, bitmap.getPixel(10, bitmap.height / 2))
+        }
+    }
+
+    private fun render(w: Int, h: Int, name: String, verify: (Bitmap) -> Unit = {}) {
         Robolectric.buildActivity(MainActivity::class.java).use { controller ->
             val activity = controller.setup().get()
             val root = activity.window.decorView
@@ -38,6 +50,7 @@ class LayoutTest {
             }
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bitmap))
+            verify(bitmap)
             val file = File("build/screenshots/$name.png")
             file.parentFile?.mkdirs()
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

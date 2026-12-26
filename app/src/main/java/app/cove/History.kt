@@ -140,6 +140,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                 Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, softCorners).padding(16.dp)) {
                     Text("${item.phase.title} · ${item.fileCount}", fontWeight = FontWeight.SemiBold)
                     Text(item.options.summary, fontSize = 14.sp)
+                    Text(item.options.backend.title, fontSize = 14.sp)
                     Text(item.directory.replaceFirst("Download/", "Downloads/"), fontSize = 14.sp)
                     if (item.reason.isNotBlank()) Text(item.reason, Modifier.padding(top = 8.dp),
                         color = colors.error, style = MaterialTheme.typography.bodyMedium)

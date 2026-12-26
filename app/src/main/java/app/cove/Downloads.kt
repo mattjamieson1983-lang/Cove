@@ -15,7 +15,11 @@ class CoveApp : Application() {
 }
 
 enum class Media(val title: String) { ALL("All media"), IMAGES("Images"), VIDEOS("Videos") }
-data class Options(val media: Media = Media.ALL, val limit: Int = 0, val bySite: Boolean = true) {
+enum class Backend(val title: String) { AUTO("Auto"), GALLERY("gallery-dl"), VIDEO("yt-dlp") }
+data class Options(
+    val media: Media = Media.ALL, val limit: Int = 0, val bySite: Boolean = true,
+    val backend: Backend = Backend.AUTO
+) {
     val summary get() = media.title + "  ·  " + when (limit) {
         0 -> "No limit"
         1 -> "1 file"
@@ -57,17 +61,22 @@ fun extractLink(text: String): String? {
     }.getOrNull()
 }
 
-private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads.db", null, 1) {
+private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads.db", null, 2) {
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE transfers(
             id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT, created INTEGER, media TEXT,
-            maximum INTEGER, bySite INTEGER, phase TEXT, reason TEXT DEFAULT '')""")
+            maximum INTEGER, bySite INTEGER, phase TEXT, reason TEXT DEFAULT '',
+            backend TEXT NOT NULL DEFAULT 'GALLERY')""")
         db.execSQL("""CREATE TABLE files(id INTEGER PRIMARY KEY,
             task INTEGER REFERENCES transfers(id) ON DELETE CASCADE, uri TEXT, name TEXT, type TEXT)""")
         db.execSQL("CREATE INDEX files_by_task ON files(task)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE transfers ADD COLUMN backend TEXT NOT NULL DEFAULT 'GALLERY'")
+        }
+    }
 }
 
 /** Only durable transitions and completed files go to SQLite. Byte progress stays in memory. */
@@ -81,12 +90,13 @@ class Downloads(context: Context) : AutoCloseable {
             WHERE phase IN ('RUNNING','QUEUED','STOPPING')""")
         rows.value = db.rawQuery("""SELECT t.id, url, created, media, maximum, bySite, phase, reason,
             (SELECT count(*) FROM files WHERE task=t.id),
-            (SELECT uri FROM files WHERE task=t.id ORDER BY id LIMIT 1)
+            (SELECT uri FROM files WHERE task=t.id ORDER BY id LIMIT 1), backend
             FROM transfers t ORDER BY t.id DESC""", null).use { c ->
             buildList {
                 while (c.moveToNext()) add(Transfer(
                     c.getLong(0), c.getString(1),
-                    Options(Media.valueOf(c.getString(3)), c.getInt(4), c.getInt(5) != 0),
+                    Options(Media.valueOf(c.getString(3)), c.getInt(4), c.getInt(5) != 0,
+                        Backend.valueOf(c.getString(10))),
                     c.getLong(2), Phase.valueOf(c.getString(6)), c.getString(7),
                     c.getInt(8), c.getString(9).orEmpty()
                 ))
@@ -102,6 +112,7 @@ class Downloads(context: Context) : AutoCloseable {
             put("media", options.media.name)
             put("maximum", options.limit)
             put("bySite", options.bySite)
+            put("backend", options.backend.name)
             put("phase", Phase.QUEUED.name)
         })
         val item = Transfer(id, url, options, now)

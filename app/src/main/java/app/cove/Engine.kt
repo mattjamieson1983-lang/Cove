@@ -16,6 +16,8 @@ data class EngineState(
 
 class Engine(private val context: Context) {
     private val directory = File(context.noBackupFilesDir, "gallery-dl").absolutePath
+    private val ffmpeg = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+    val hasFfmpeg get() = ffmpeg.canExecute()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val python by lazy {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
@@ -56,5 +58,6 @@ class Engine(private val context: Context) {
 
     fun download(folder: File, item: Transfer, listener: TransferListener): String =
         python.getModule("downloader").callAttr("download", directory, folder.absolutePath,
-            item.url, item.options.media.name, item.options.limit, listener).toString()
+            item.url, item.options.media.name, item.options.limit, listener,
+            item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "").toString()
 }

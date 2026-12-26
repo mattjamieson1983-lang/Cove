@@ -112,18 +112,52 @@ fun Context.view(uri: String, type: String? = null) {
 }
 
 enum class Appearance { System, Light, Dark }
+data class AppearanceSettings(
+    val mode: Appearance,
+    val wallpaperColors: Boolean,
+    val oledBlack: Boolean
+)
+
+@Composable
+private fun appearanceColors(settings: AppearanceSettings, isDark: Boolean): ColorScheme {
+    val context = LocalContext.current
+    val scheme = if (settings.wallpaperColors && Build.VERSION.SDK_INT >= 31) {
+        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        if (isDark) dark else light
+    }
+    if (!isDark || !settings.oledBlack) return scheme
+    return scheme.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceDim = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color(0xFF101010),
+        surfaceContainer = Color(0xFF171717),
+        surfaceContainerHigh = Color(0xFF202020),
+        surfaceContainerHighest = Color(0xFF2B2B2B)
+    )
+}
+
 private enum class Page { HOME, HISTORY, SETTINGS }
 
 @Composable
 fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { app.getSharedPreferences("options", Context.MODE_PRIVATE) }
-    var theme by remember { mutableStateOf(Appearance.valueOf(prefs.getString("theme", "System")!!)) }
-    val isDark = theme == Appearance.Dark || theme == Appearance.System && isSystemInDarkTheme()
+    var theme by remember {
+        mutableStateOf(AppearanceSettings(
+            Appearance.valueOf(prefs.getString("theme", "System")!!),
+            prefs.getBoolean("wallpaperColors", false),
+            prefs.getBoolean("oledBlack", false)
+        ))
+    }
+    val isDark = theme.mode == Appearance.Dark || theme.mode == Appearance.System && isSystemInDarkTheme()
     LaunchedEffect(isDark) { setBars(isDark) }
     var options by remember {
         mutableStateOf(Options(Media.valueOf(prefs.getString("media", "ALL")!!),
-            prefs.getInt("limit", 0), prefs.getBoolean("bySite", true)))
+            prefs.getInt("limit", 0), prefs.getBoolean("bySite", true),
+            Backend.valueOf(prefs.getString("backend", "AUTO")!!)))
     }
     val rows by app.downloads.items.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
@@ -153,7 +187,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         }
     }
     BackHandler(page != Page.HOME && !showOptions && selection == null) { page = Page.HOME }
-    MaterialTheme(colorScheme = if (isDark) dark else light) {
+    MaterialTheme(colorScheme = appearanceColors(theme, isDark)) {
         Surface(Modifier.fillMaxSize(), color = colors.surface) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 22.dp)) {
@@ -184,7 +218,9 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                         Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it })
                         Page.SETTINGS -> Settings(app.engine, options, theme, {
                             theme = it
-                            prefs.edit().putString("theme", it.name).apply()
+                            prefs.edit().putString("theme", it.mode.name)
+                                .putBoolean("wallpaperColors", it.wallpaperColors)
+                                .putBoolean("oledBlack", it.oledBlack).apply()
                         }, { showOptions = true }, { page = Page.HOME })
                     }
                 }
@@ -193,7 +229,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         if (showOptions) OptionsSheet(options, { showOptions = false }) {
             options = it
             prefs.edit().putString("media", it.media.name).putInt("limit", it.limit)
-                .putBoolean("bySite", it.bySite).apply()
+                .putBoolean("bySite", it.bySite).putString("backend", it.backend.name).apply()
             showOptions = false
         }
         rows.firstOrNull { it.id == selection }?.let { item ->

@@ -6,6 +6,7 @@ plugins {
 }
 
 val arm64Only = providers.gradleProperty("arm64Only").orNull.toBoolean()
+val ytDlpVersion = "2026.12.12"
 
 android {
     namespace = "app.cove"
@@ -15,16 +16,19 @@ android {
         applicationId = "app.cove.gallery"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        buildConfigField("String", "YT_DLP_VERSION", "\"$ytDlpVersion\"")
         ndk {
             abiFilters += "arm64-v8a"
             if (!arm64Only) abiFilters += "x86_64"
         }
     }
-    if (arm64Only) {
-        // Compress the libraries for a smaller phone download. Android extracts them at install.
-        packaging { jniLibs { useLegacyPackaging = true } }
+    packaging {
+        jniLibs {
+            // Android runs the FFmpeg executables from the extracted native library directory.
+            useLegacyPackaging = true
+        }
     }
     buildTypes {
         release {
@@ -33,7 +37,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -53,6 +60,7 @@ chaquopy {
             install("gallery-dl==1.32.23")
             install("requests==2.32.5")
             install("packaging==25.0")
+            install("yt-dlp[default]==$ytDlpVersion")
         }
     }
 }
