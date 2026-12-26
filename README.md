@@ -3,9 +3,10 @@
 Cove is a native Android interface for [gallery-dl](https://codeberg.org/mikf/gallery-dl) and [yt-dlp](https://github.com/yt-dlp/yt-dlp). It takes design cues from [Seal](https://github.com/JunkFood02/Seal) and uses original artwork. The Kotlin and Jetpack Compose app embeds Python 3.12 through Chaquopy. Downloads run on the device.
 
 <p>
-  <img src="docs/screenshots/home.png" width="30%" alt="Cove home screen">
-  <img src="docs/screenshots/settings.png" width="30%" alt="Settings and gallery-dl update controls">
-  <img src="docs/screenshots/dark.png" width="30%" alt="Cove in dark mode">
+  <img src="docs/screenshots/home.png" width="22%" alt="Cove home screen">
+  <img src="docs/screenshots/settings.png" width="22%" alt="Settings and gallery-dl update controls">
+  <img src="docs/screenshots/dark.png" width="22%" alt="Cove in dark mode">
+  <img src="docs/screenshots/oled.png" width="22%" alt="Wallpaper colors with an OLED black background">
 </p>
 
 ## Install and use

@@ -20,7 +20,7 @@ if [[ ! -f "$src/configure" ]]; then
     tar -xJf "$archive" -C "$work"
 fi
 
-tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+tools="$(cd "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" && pwd)"
 if (( $# == 0 )); then
     set -- arm64-v8a x86_64
 fi
