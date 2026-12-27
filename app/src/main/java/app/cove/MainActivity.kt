@@ -31,7 +31,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -175,6 +174,16 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    val startDownload = { url: String ->
+        focus.clearFocus()
+        enqueue(url, options)
+        link = ""
+        error = ""
+    }
+    val clipboardLink = {
+        val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+        extractLink(clip?.getItemAt(0)?.text?.toString().orEmpty())
+    }
 
     LaunchedEffect(shared) {
         if (shared != null) {
@@ -195,10 +204,13 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                         Page.HOME -> Home(link, error, options, rows,
                             edit = { link = it; error = "" },
                             paste = {
-                                val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
-                                val pasted = extractLink(clip?.getItemAt(0)?.text?.toString().orEmpty())
+                                val pasted = clipboardLink()
                                 if (pasted == null) error = "No gallery link on the clipboard."
                                 else { link = pasted; error = "" }
+                            }, downloadClipboard = {
+                                val pasted = clipboardLink()
+                                if (pasted == null) error = "No gallery link on the clipboard."
+                                else startDownload(pasted)
                             },
                             configure = { focus.clearFocus(); showOptions = true },
                             settings = { page = Page.SETTINGS },
@@ -209,14 +221,11 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                                 if (url == null || link.trim().any { it.isWhitespace() }) {
                                     error = "Enter one HTTP or HTTPS gallery link."
                                 } else {
-                                    focus.clearFocus()
-                                    enqueue(url, options)
-                                    link = ""
-                                    error = ""
+                                    startDownload(url)
                                 }
                             })
                         Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it })
-                        Page.SETTINGS -> Settings(app.engine, options, theme, {
+                        Page.SETTINGS -> Settings(app.engine, rows.any { it.phase.active }, options, theme, {
                             theme = it
                             prefs.edit().putString("theme", it.mode.name)
                                 .putBoolean("wallpaperColors", it.wallpaperColors)
@@ -244,7 +253,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
 @Composable
 private fun Home(
     link: String, error: String, options: Options, rows: List<Transfer>,
-    edit: (String) -> Unit, paste: () -> Unit, configure: () -> Unit,
+    edit: (String) -> Unit, paste: () -> Unit, downloadClipboard: () -> Unit, configure: () -> Unit,
     settings: () -> Unit, history: () -> Unit, select: (Long) -> Unit, download: () -> Unit
 ) {
     val context = LocalContext.current
@@ -259,10 +268,6 @@ private fun Home(
                     Icon(Icons.Outlined.Settings, "Settings")
                 }
             }
-            Image(painterResource(R.drawable.coast), null,
-                Modifier.fillMaxWidth().aspectRatio(800f / 346).clip(RoundedCornerShape(24.dp)),
-                contentScale = ContentScale.Crop)
-            Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("Gallery link", Modifier.weight(1f))
                 TextButton({ context.view(SITES) }, contentPadding = PaddingValues(4.dp)) {
@@ -299,6 +304,13 @@ private fun Home(
             OptionRow(Icons.Rounded.Tune, "Download options", options.summary, configure)
             Spacer(Modifier.height(14.dp))
             ActionButton("Download", Icons.Rounded.FileDownload, download)
+            if (link.isEmpty()) {
+                TextButton(downloadClipboard, Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    Icon(Icons.Rounded.Bolt, null, Modifier.size(19.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Download clipboard link")
+                }
+            }
             Spacer(Modifier.height(26.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("Recent downloads", Modifier.weight(1f))

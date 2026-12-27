@@ -3,6 +3,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <queries>
+        <package android:name="app.cove.ffmpeg" />
+    </queries>
     <application android:name=".CoveApp" android:label="Cove" android:allowBackup="false"
         android:icon="@drawable/ic_cove" android:theme="@style/Theme.Cove"
         android:supportsRtl="true">
@@ -20,5 +24,11 @@
         </activity>
         <service android:name=".DownloadService" android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.ffmpeg-updates"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/ffmpeg_update_paths" />
+        </provider>
     </application>
 </manifest>

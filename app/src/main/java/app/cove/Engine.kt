@@ -14,19 +14,22 @@ data class EngineState(
     val message: String = "", val busy: String = "", val failed: Boolean = false
 )
 
+enum class PythonEngine(val project: String) { GALLERY("gallery-dl"), VIDEO("yt-dlp") }
+
 class Engine(private val context: Context) {
-    private val directory = File(context.noBackupFilesDir, "gallery-dl").absolutePath
-    private val ffmpeg = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
-    val hasFfmpeg get() = ffmpeg.canExecute()
+    val ffmpeg = FfmpegModule(context)
+    private fun directory(engine: PythonEngine) = File(context.noBackupFilesDir, engine.project).absolutePath
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val python by lazy {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
         Python.getInstance()
     }
-    private val state = MutableStateFlow(EngineState())
-    val status = state.asStateFlow()
+    private val states = PythonEngine.entries.associateWith { MutableStateFlow(EngineState()) }
+    private val views = states.mapValues { it.value.asStateFlow() }
+    fun status(engine: PythonEngine) = views.getValue(engine)
 
-    @Synchronized fun manage(action: String) {
+    @Synchronized fun manage(engine: PythonEngine, action: String) {
+        val state = states.getValue(engine)
         val old = state.value
         if (old.busy.isNotEmpty()) return
         val label = when (action) {
@@ -39,7 +42,7 @@ class Engine(private val context: Context) {
         scope.launch {
             state.value = try {
                 val result = python.getModule("engine")
-                    .callAttr("manage", directory, action, old.available)
+                    .callAttr("manage", directory(engine), action, old.available, engine.project)
                 val data = JSONObject(result.toString())
                 EngineState(data.getString("version"), data.getString("bundled"),
                     data.optString("available"), data.optString("note"))
@@ -49,7 +52,7 @@ class Engine(private val context: Context) {
                     message.startsWith("ValueError:") -> message.substringAfter(": ")
                     action == "check" -> "Couldn’t reach PyPI. Check your connection and try again."
                     action == "install" -> "Couldn’t install this release. Your current engine is unchanged."
-                    else -> "Couldn’t load gallery-dl. Try restoring the bundled version."
+                    else -> "Couldn’t load " + engine.project + ". Try restoring the bundled version."
                 }
                 old.copy(message = info, failed = true)
             }
@@ -57,7 +60,7 @@ class Engine(private val context: Context) {
     }
 
     fun download(folder: File, item: Transfer, listener: TransferListener): String =
-        python.getModule("downloader").callAttr("download", directory, folder.absolutePath,
+        python.getModule("downloader").callAttr("download", directory(PythonEngine.GALLERY), folder.absolutePath,
             item.url, item.options.media.name, item.options.limit, listener,
-            item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "").toString()
+            item.options.backend.name, ffmpeg.active()?.executable?.absolutePath.orEmpty()).toString()
 }

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Cove"
-include(":app")
+include(":app", ":ffmpeg-module")

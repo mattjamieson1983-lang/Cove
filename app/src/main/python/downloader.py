@@ -152,11 +152,16 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
     if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None:
         return "Enter a valid HTTP or HTTPS gallery link."
     out = _Output(target, folder, limit, media)
+    gallery_dir = Path(modules)
+    video_dir = gallery_dir.with_name(engine.VIDEO)
     try:
-        out.poll()
-        if backend == "VIDEO":
-            return _video_download(url, out, ffmpeg)
-        return _gallery_download(modules, url, out, backend == "AUTO", ffmpeg)
+        with engine.session_lock:
+            out.poll()
+            if backend == "VIDEO" or engine.has_update(video_dir, engine.VIDEO):
+                engine.current(video_dir, engine.VIDEO)
+            if backend == "VIDEO":
+                return _video_download(url, out, ffmpeg)
+            return _gallery_download(gallery_dir, url, out, backend == "AUTO", ffmpeg)
     except _Finished:
         return ""
     except _SaveError as exc:
@@ -165,7 +170,7 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
 
 def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
     with engine.session_lock:
-        pkg = engine.current(Path(modules))
+        pkg = engine.current(modules)
         cfg = pkg.config
         cfg.clear()
         cfg.setg("extractor", {

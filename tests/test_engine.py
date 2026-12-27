@@ -186,6 +186,31 @@ class EngineTests(unittest.TestCase):
         self.assertIn("verification failed", status["note"])
         self.assertFalse((self.root / "active.json").exists())
 
+    def test_yt_dlp_update_and_rollback_do_not_switch_gallery_dl(self):
+        original = engine.current(self.root)
+        video_root = self.folder / engine.VIDEO
+        wheel = io.BytesIO()
+        with ZipFile(wheel, "w") as bundle:
+            bundle.writestr("yt_dlp/__init__.py",
+                            "class YoutubeDL:\n    def extract_info(self): pass\n")
+            bundle.writestr("yt_dlp/version.py", "__version__ = '2099.1.1'")
+        data = wheel.getvalue()
+        digest = hashlib.sha256(data).hexdigest()
+        with patch.object(engine, "_release", return_value=("2099.1.1", "test URL", digest)), \
+                patch.object(engine, "_fetch", return_value=data):
+            offer = json.loads(engine.manage(video_root, "check", project=engine.VIDEO))
+            self.assertEqual("2099.1.1", offer["available"])
+            try:
+                engine.manage(video_root, "install", offer["available"], engine.VIDEO)
+                upgraded = engine.current(video_root, engine.VIDEO)
+                self.assertIn(".whl/", upgraded.__file__)
+                self.assertIs(original, engine.current(self.root))
+            finally:
+                rolled_back = json.loads(engine.manage(video_root, "reset", project=engine.VIDEO))
+            self.assertEqual(offer["bundled"], rolled_back["version"])
+            self.assertFalse(engine.has_update(video_root, engine.VIDEO))
+            self.assertIs(original, engine.current(self.root))
+
     def test_untrusted_origin_is_rejected(self):
         payload = {"info": {"version": "99"}, "urls": [{
             "filename": "gallery_dl-99-py3-none-any.whl", "packagetype": "bdist_wheel",

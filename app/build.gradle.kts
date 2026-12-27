@@ -16,9 +16,10 @@ android {
         applicationId = "app.cove.gallery"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
-        buildConfigField("String", "YT_DLP_VERSION", "\"$ytDlpVersion\"")
+        versionCode = 3
+        versionName = "1.2.0"
+        buildConfigField("String", "FFMPEG_VERSION", "\"8.1.4\"")
+        buildConfigField("long", "FFMPEG_VERSION_CODE", "80104L")
         ndk {
             abiFilters += "arm64-v8a"
             if (!arm64Only) abiFilters += "x86_64"
