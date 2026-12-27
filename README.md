@@ -3,7 +3,7 @@
 Cove is a native Android interface for [gallery-dl](https://codeberg.org/mikf/gallery-dl) and [yt-dlp](https://github.com/yt-dlp/yt-dlp). It takes design cues from [Seal](https://github.com/JunkFood02/Seal) and uses original artwork. The Kotlin and Jetpack Compose app embeds Python 3.12 through Chaquopy. Downloads run on the device.
 
 <p>
-  <img src="docs/screenshots/home.png" width="30%" alt="Cove home with its clipboard shortcut">
+  <img src="docs/screenshots/home.png" width="30%" alt="Cove home with the Clear recent downloads action">
   <img src="docs/screenshots/dark.png" width="30%" alt="Cove in dark mode">
   <img src="docs/screenshots/oled.png" width="30%" alt="Wallpaper colors with an OLED black background">
 </p>
@@ -14,16 +14,17 @@ Use Android 10 or newer. Choose one installer from the release files.
 
 | File | Intended device |
 | --- | --- |
-| `Cove-1.2.0-arm64.apk` | Most recent Android phones and tablets |
-| `Cove-1.2.0.apk` | ARM64 and x86-64 devices, including emulators |
-| `Cove-FFmpeg-8.1.4.apk` | Optional, separately installable FFmpeg module |
+| `Cove-1.2.1-arm64.apk` | Most recent Android phones and tablets |
+| `Cove-1.2.1.apk` | ARM64 and x86-64 devices, including emulators |
 
-Open the APK on the phone, or install it with `adb install -r Cove-1.2.0-arm64.apk`. The release APKs use the same development key as earlier Cove builds. Use your own persistent signing key for distribution. Changing the app signing key generally requires uninstalling the previous build and removes its private history and module.
+Open the APK on the phone, or install it with `adb install -r Cove-1.2.1-arm64.apk`. The release APKs use the same development key as earlier Cove builds. Use your own persistent signing key for distribution. Changing the app signing key generally requires uninstalling the previous build and removes its private history and module.
 
 1. Share a link to Cove, paste one from the clipboard, or type it in the Gallery link field. Sharing fills the field for review.
 2. Choose a media type and engine in **Download options**. **Auto** starts with gallery-dl and uses yt-dlp if gallery-dl has no extractor for a compatible link. Choose **yt-dlp** directly for a video page or stream manifest. A blank maximum saves all matching files.
 3. Tap **Download**. You can queue more links while the foreground service works. Notification permission is optional.
 4. Tap a transfer to see its status, open its files, copy the link, cancel or retry. Files go to **Downloads/Cove**, grouped by host by default. Removing history leaves saved files in place.
+
+Use **Clear recent downloads** on the home screen to remove finished entries from history. Your saved files stay in Downloads and active transfers continue.
 
 When the link field is empty, **Download clipboard link** queues the first supported URL from the clipboard using your current options. The existing **Paste** button lets you review the link before starting. The shortcut is inspired by [Gabi’s clipboard action](https://github.com/Hotaro26/gabi#instant-clipboard-action).
 
@@ -46,7 +47,7 @@ Open **Settings → Download engines** and select **Check for updates** under **
 - The bundled copy always remains in the APK. A newer bundled release supersedes an older installed wheel. Corrupt installations are deactivated and can be checked again in Settings.
 - This model trusts PyPI and the gallery-dl publisher. A package digest checks integrity against PyPI metadata. It is not an independent publisher signature. Updated Python code runs with Cove’s privileges. New native dependencies or Python changes require an APK update.
 
-For **FFmpeg**, select **Find FFmpeg module updates** to open Cove's GitHub releases. Download a Cove FFmpeg Module APK, then choose **Install a module APK** in Cove. Cove checks the package identity, signing certificate, version and device ABI before passing it to Android’s installer. Android may ask permission to install from Cove. With a matching module installed, the FFmpeg panel lets you switch between it and the bundled copy. Native executables are installed by Android as a separate signed package.
+The Cove APK includes **FFmpeg and ffprobe**. To update them, install a newer Cove release over your existing installation. The two Python engines still update from Settings.
 
 ## Data and permissions
 
@@ -62,12 +63,12 @@ For stream merging, install Android NDK r29 on Linux x86-64 and set `ANDROID_NDK
 ./tools/build-ffmpeg.sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:assembleRelease :ffmpeg-module:assembleRelease
+./gradlew :app:assembleRelease
 ```
 
 For the smaller phone build, use `./gradlew :app:assembleRelease -Parm64Only=true`. This omits the x86-64 runtime. Both app builds use the same output path. Copy the first output elsewhere before building the second.
 
-Sign `app/build/outputs/apk/release/app-release-unsigned.apk` and `ffmpeg-module/build/outputs/apk/release/ffmpeg-module-release-unsigned.apk` with the same key. Future FFmpeg modules use an increased `-PffmpegModuleCode` and a matching `-PffmpegModuleVersion`. Rebuild the native tools from the matching FFmpeg source before packaging an update.
+Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your release key. For an FFmpeg update, update the pinned version and source checksum in `tools/build-ffmpeg.sh` and the version displayed by the app, then rebuild the native tools before assembling the Cove APK.
 
 ## Verification
 

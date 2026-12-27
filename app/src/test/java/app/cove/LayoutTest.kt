@@ -23,6 +23,15 @@ import org.robolectric.annotation.GraphicsMode
 class LayoutTest {
     @Test fun home() = render(392, 844, "home")
 
+    @Test fun recentDownloads() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val transfer = app.downloads.add("https://example.org/gallery", Options())
+        val image = "android.resource://" + app.packageName + "/" + R.drawable.ic_cove
+        app.downloads.saved(transfer.id, SavedFile(image, "gallery.png", "image/png"))
+        app.downloads.transition(transfer.id, Phase.COMPLETE)
+        render(392, 844, "recent-downloads")
+    }
+
     @Test @Config(qualifiers = "w320dp-h640dp-night-xxhdpi")
     fun compact() = render(320, 640, "compact")
 

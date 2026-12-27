@@ -1,6 +1,7 @@
 package app.cove
 
 import android.content.Context
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,5 +68,38 @@ class DownloadsTest {
         store.transition(task.id, Phase.RUNNING)
         assertEquals(Phase.CANCELLED, store.find(task.id)?.phase)
         store.close()
+    }
+
+    @Test fun clearingHistoryKeepsActiveTransfersAndSavedFiles() {
+        val app = RuntimeEnvironment.getApplication()
+        val saved = File(app.cacheDir, "sample.png").apply { writeText("saved media") }
+        val remaining = Downloads(app).use { store ->
+            val complete = store.add("https://example.org/complete", Options())
+            val failed = store.add("https://example.org/failed", Options())
+            val cancelled = store.add("https://example.org/cancelled", Options())
+            val queued = store.add("https://example.org/queued", Options())
+            val running = store.add("https://example.org/running", Options())
+            val stopping = store.add("https://example.org/stopping", Options())
+            store.saved(complete.id, SavedFile(saved.toURI().toString(), saved.name, "image/png"))
+            store.transition(complete.id, Phase.COMPLETE)
+            store.transition(failed.id, Phase.FAILED)
+            store.cancel(cancelled.id)
+            store.transition(running.id, Phase.RUNNING)
+            store.transition(stopping.id, Phase.RUNNING)
+            store.cancel(stopping.id)
+            store.saved(running.id, SavedFile("content://partial", "partial.png", "image/png"))
+
+            store.clearFinished()
+
+            assertEquals(listOf(Phase.STOPPING, Phase.RUNNING, Phase.QUEUED),
+                store.items.value.map { it.phase })
+            assertTrue(store.files(complete.id).isEmpty())
+            assertEquals("partial.png", store.files(running.id).single().name)
+            assertEquals("saved media", saved.readText())
+            listOf(stopping.id, running.id, queued.id)
+        }
+        Downloads(app).use { reopened ->
+            assertEquals(remaining, reopened.items.value.map { it.id })
+        }
     }
 }

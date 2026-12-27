@@ -17,7 +17,10 @@ data class EngineState(
 enum class PythonEngine(val project: String) { GALLERY("gallery-dl"), VIDEO("yt-dlp") }
 
 class Engine(private val context: Context) {
-    val ffmpeg = FfmpegModule(context)
+    private val nativeLibraries = File(context.applicationInfo.nativeLibraryDir)
+    private val ffmpeg = File(nativeLibraries, "libffmpeg.so")
+    private val ffprobe = File(nativeLibraries, "libffprobe.so")
+    val hasFfmpeg get() = ffmpeg.canExecute() && ffprobe.canExecute()
     private fun directory(engine: PythonEngine) = File(context.noBackupFilesDir, engine.project).absolutePath
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val python by lazy {
@@ -62,5 +65,5 @@ class Engine(private val context: Context) {
     fun download(folder: File, item: Transfer, listener: TransferListener): String =
         python.getModule("downloader").callAttr("download", directory(PythonEngine.GALLERY), folder.absolutePath,
             item.url, item.options.media.name, item.options.limit, listener,
-            item.options.backend.name, ffmpeg.active()?.executable?.absolutePath.orEmpty()).toString()
+            item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "").toString()
 }

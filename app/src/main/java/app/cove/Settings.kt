@@ -1,11 +1,6 @@
 package app.cove
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings as AndroidSettings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -24,16 +19,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun Settings(
-    engine: Engine, downloading: Boolean, options: Options, theme: AppearanceSettings, change: (AppearanceSettings) -> Unit,
+    engine: Engine, options: Options, theme: AppearanceSettings, change: (AppearanceSettings) -> Unit,
     configure: () -> Unit, back: () -> Unit
 ) {
     val context = LocalContext.current
@@ -48,7 +38,9 @@ fun Settings(
             EnginePanel(backend.project, state) { engine.manage(backend, it) }
             Spacer(Modifier.height(12.dp))
         }
-        FfmpegPanel(engine.ffmpeg, downloading)
+        OptionRow(Icons.Outlined.VideoLibrary, "FFmpeg " + BuildConfig.FFMPEG_VERSION,
+            if (engine.hasFfmpeg) "Bundled · Updates with Cove" else "Single-stream downloads",
+            { context.view("https://github.com/mattjamieson1983-lang/Cove/releases") })
         Spacer(Modifier.height(26.dp))
         SectionTitle("Appearance")
         Spacer(Modifier.height(12.dp))
@@ -92,7 +84,7 @@ fun Settings(
                     Text("gallery-dl © Mike Fährmann and contributors. Distributed under the GNU GPL version 2.")
                     TextButton({ context.view("https://codeberg.org/mikf/gallery-dl") }) { Text("gallery-dl source") }
                     TextButton({ context.view("https://github.com/yt-dlp/yt-dlp") }) { Text("yt-dlp source and licenses") }
-                    if (engine.ffmpeg.active() != null) {
+                    if (engine.hasFfmpeg) {
                         Text("FFmpeg is distributed under the GNU LGPL v2.1 or later.")
                         TextButton({ context.view("https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz") }) {
                             Text("FFmpeg 8.1.4 source")
@@ -167,91 +159,6 @@ fun EnginePanel(name: String, state: EngineState, action: (String) -> Unit) {
         text = { Text("Cove will remove the downloaded module. Saved files and history will stay on your device.") },
         dismissButton = { TextButton({ reset = false }) { Text("Cancel") } },
         confirmButton = { TextButton({ reset = false; action("reset") }) { Text("Restore") } })
-}
-
-@Composable
-private fun FfmpegPanel(module: FfmpegModule, downloading: Boolean) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var active by remember { mutableStateOf(module.active()) }
-    var installed by remember { mutableStateOf(module.installed()) }
-    var busy by remember { mutableStateOf(false) }
-    var awaitingPermission by rememberSaveable { mutableStateOf(false) }
-    var error by rememberSaveable { mutableStateOf("") }
-    fun refresh() {
-        active = module.active()
-        installed = module.installed()
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
-
-    val installer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh() }
-    val launchInstaller = {
-        try {
-            installer.launch(module.installer())
-        } catch (_: Exception) {
-            error = "Cove couldn’t open Android’s installer. Choose the module APK again."
-        }
-    }
-    val grant = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (awaitingPermission) {
-            awaitingPermission = false
-            if (context.packageManager.canRequestPackageInstalls()) launchInstaller()
-            else error = "Android didn’t grant Cove permission to install the module."
-        }
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            busy = true
-            error = ""
-            try {
-                withContext(Dispatchers.IO) { module.stage(uri) }
-                if (context.packageManager.canRequestPackageInstalls()) launchInstaller()
-                else {
-                    awaitingPermission = true
-                    grant.launch(Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + context.packageName)))
-                }
-            } catch (e: IllegalArgumentException) {
-                error = e.message ?: "Cove couldn’t verify the selected APK."
-            } catch (_: Exception) {
-                error = "Cove couldn’t read or install the selected APK."
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, softCorners).padding(18.dp)) {
-        Text("FFmpeg", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-        val current = active
-        Text(if (current == null) "Single-stream downloads" else
-            current.version + if (current.isModule) "  ·  Installed module" else "  ·  Bundled with Cove",
-            fontSize = 13.sp, color = colors.onSurfaceVariant)
-        Spacer(Modifier.height(12.dp))
-        Text("Download a signed Cove FFmpeg module from Releases, then select the APK here.",
-            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        if (downloading) {
-            Text("Finish active downloads before switching FFmpeg.", color = colors.onSurfaceVariant)
-        }
-        if (error.isNotEmpty()) Text(error, color = colors.error, style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(10.dp))
-        FilledTonalButton({
-            context.view("https://github.com/mattjamieson1983-lang/Cove/releases")
-        }, Modifier.fillMaxWidth(), shape = softCorners) { Text("Find FFmpeg module updates") }
-        OutlinedButton({
-            picker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
-        }, Modifier.fillMaxWidth(), shape = softCorners, enabled = !busy && !downloading) {
-            Text(if (busy) "Verifying APK…" else "Install a module APK")
-        }
-        if (installed != null) {
-            TextButton({
-                module.useModule = current?.isModule != true
-                refresh()
-            }, Modifier.fillMaxWidth(), enabled = !busy && !downloading) {
-                Text(if (current?.isModule == true) "Use bundled FFmpeg" else "Use installed FFmpeg module")
-            }
-        }
-    }
 }
 
 @Composable

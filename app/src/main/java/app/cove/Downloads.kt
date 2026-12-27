@@ -176,4 +176,11 @@ class Downloads(context: Context) : AutoCloseable {
         db.delete("transfers", "id=?", arrayOf(id.toString()))
         rows.value = rows.value.filterNot { it.id == id }
     }
+
+    @Synchronized fun clearFinished() {
+        val finished = Phase.entries.filterNot { it.active }.map { it.name }.toTypedArray()
+        val placeholders = finished.joinToString(",") { "?" }
+        db.delete("transfers", "phase IN ($placeholders)", finished)
+        rows.value = rows.value.filter { it.phase.active }
+    }
 }

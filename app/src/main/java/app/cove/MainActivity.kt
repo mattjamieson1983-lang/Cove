@@ -38,7 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val light = lightColorScheme(
     primary = Color(0xFF006B61), onPrimary = Color.White,
@@ -165,6 +168,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
     var showOptions by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf<Long?>(null) }
     val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val enqueue = { url: String, settings: Options ->
         DownloadService.enqueue(context, url, settings)
@@ -216,6 +220,15 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                             settings = { page = Page.SETTINGS },
                             history = { page = Page.HISTORY },
                             select = { selection = it },
+                            clearRecent = {
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { app.downloads.clearFinished() }
+                                    } catch (_: android.database.sqlite.SQLiteException) {
+                                        context.message("Couldn’t clear download history. Try again.")
+                                    }
+                                }
+                            },
                             download = {
                                 val url = extractLink(link.trim())
                                 if (url == null || link.trim().any { it.isWhitespace() }) {
@@ -225,7 +238,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                                 }
                             })
                         Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it })
-                        Page.SETTINGS -> Settings(app.engine, rows.any { it.phase.active }, options, theme, {
+                        Page.SETTINGS -> Settings(app.engine, options, theme, {
                             theme = it
                             prefs.edit().putString("theme", it.mode.name)
                                 .putBoolean("wallpaperColors", it.wallpaperColors)
@@ -254,9 +267,12 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
 private fun Home(
     link: String, error: String, options: Options, rows: List<Transfer>,
     edit: (String) -> Unit, paste: () -> Unit, downloadClipboard: () -> Unit, configure: () -> Unit,
-    settings: () -> Unit, history: () -> Unit, select: (Long) -> Unit, download: () -> Unit
+    settings: () -> Unit, history: () -> Unit, select: (Long) -> Unit,
+    clearRecent: () -> Unit, download: () -> Unit
 ) {
     val context = LocalContext.current
+    var showClearHistory by rememberSaveable { mutableStateOf(false) }
+    val hasFinished = rows.any { !it.phase.active }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             Row(Modifier.fillMaxWidth().height(80.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -320,6 +336,14 @@ private fun Home(
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(17.dp))
                 }
             }
+            if (hasFinished) {
+                TextButton({ showClearHistory = true },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Clear recent downloads")
+                }
+            }
             Spacer(Modifier.height(8.dp))
             if (rows.isEmpty()) EmptyHistory()
         }
@@ -327,6 +351,22 @@ private fun Home(
         items(recent.size, key = { recent[it].id }) { index ->
             TransferRow(recent[index]) { select(recent[index].id) }
         }
+    }
+    if (showClearHistory && hasFinished) {
+        AlertDialog(
+            onDismissRequest = { showClearHistory = false },
+            title = { Text("Clear download history?") },
+            text = { Text("Remove completed, failed, and cancelled entries from history. Saved files stay in Downloads, and active downloads continue.") },
+            dismissButton = { TextButton({ showClearHistory = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton({
+                    showClearHistory = false
+                    clearRecent()
+                }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    Text("Clear history")
+                }
+            }
+        )
     }
 }
 
