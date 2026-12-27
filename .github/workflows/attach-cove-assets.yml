@@ -1,0 +1,28 @@
+name: Attach Cove 1.2.1 release assets
+
+on:
+  push:
+    branches: [automation/cove-1.2.1-release]
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify archived installers and attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          gh repo clone "$GITHUB_REPOSITORY" payload -- --single-branch --branch downloads/v1.2.1
+          test "$(git -C payload rev-parse HEAD)" = d15fb0fe73efb2432bc8f14f0b2b761969cd84c5
+          cd payload
+          sha256sum -c Cove-1.2.1-SHA256SUMS
+          gh release upload v1.2.1 \
+            Cove-1.2.1-arm64.apk Cove-1.2.1.apk Cove-1.2.1-source.zip Cove-1.2.1-SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY"
