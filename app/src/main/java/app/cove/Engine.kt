@@ -1,6 +1,7 @@
 package app.cove
 
 import android.content.Context
+import androidx.annotation.Keep
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.*
@@ -15,6 +16,36 @@ data class EngineState(
 )
 
 enum class PythonEngine(val project: String) { GALLERY("gallery-dl"), VIDEO("yt-dlp") }
+
+@Keep
+class PreviewControl(private val job: Job) {
+    fun cancelled() = !job.isActive
+}
+
+data class PreviewItem(val key: String, val title: String, val thumbnail: String, val detail: String)
+
+data class MediaPreview(val kind: String, val title: String, val thumbnail: String, val uploader: String,
+    val duration: Long, val size: Long, val languages: List<String>, val entries: List<PreviewItem>,
+    val limited: Boolean, val error: String) {
+    companion object {
+        fun parse(info: JSONObject): MediaPreview {
+            val entries = info.optJSONArray("entries")
+            val languages = info.optJSONArray("languages")
+            return MediaPreview(
+                info.optString("kind"), info.optString("title"), info.optString("thumbnail"),
+                info.optString("uploader"), info.optLong("duration"), info.optLong("size"),
+                List(languages?.length() ?: 0) { languages!!.getString(it) },
+                List(entries?.length() ?: 0) {
+                    val entry = entries!!.getJSONObject(it)
+                    PreviewItem(entry.getString("key"), entry.getString("title"),
+                        entry.optString("thumbnail"), entry.optString("detail"))
+                }, info.optBoolean("limited"), info.optString("error")
+            )
+        }
+
+        fun failed() = parse(JSONObject().put("error", "Couldn’t preview this link. Try again after the current download."))
+    }
+}
 
 class Engine(private val context: Context) {
     private val nativeLibraries = File(context.applicationInfo.nativeLibraryDir)
@@ -65,5 +96,20 @@ class Engine(private val context: Context) {
     fun download(folder: File, item: Transfer, listener: TransferListener): String =
         python.getModule("downloader").callAttr("download", directory(PythonEngine.GALLERY), folder.absolutePath,
             item.url, item.options.media.name, item.options.limit, listener,
-            item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "").toString()
+            item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "",
+            item.options.json().toString()).toString()
+
+    suspend fun preview(url: String, options: Options): MediaPreview = withContext(Dispatchers.IO) {
+        val control = PreviewControl(currentCoroutineContext().job)
+        val ffmpegPath = if (hasFfmpeg) ffmpeg.absolutePath else ""
+        try {
+            val response = python.getModule("preview").callAttr("inspect", directory(PythonEngine.GALLERY),
+                url, options.backend.name, options.media.name, control, ffmpegPath, options.json().toString())
+            MediaPreview.parse(JSONObject(response.toString()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            MediaPreview.failed()
+        }
+    }
 }

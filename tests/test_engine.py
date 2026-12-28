@@ -16,18 +16,31 @@ from zipfile import ZipFile
 
 import downloader
 import engine
+import preview
 
 
 class Listener:
     def __init__(self):
         self.saved = []
+        self.names = []
+        self.keys = set()
+        self.skipped = []
         self.stop = False
 
     def progress(self, done, total):
         pass
 
-    def save(self, path):
-        self.saved.append(Path(path).read_bytes())
+    def save(self, paths, key):
+        files = [Path(path) for path in json.loads(paths)]
+        self.saved.extend(path.read_bytes() for path in files)
+        self.names.extend(path.name for path in files)
+        self.keys.add(key)
+
+    def shouldSkip(self, key):
+        if key in self.keys:
+            self.skipped.append(key)
+            return True
+        return False
 
     def cancelled(self):
         return self.stop
@@ -84,6 +97,10 @@ class EngineTests(unittest.TestCase):
             "-f", "lavfi", "-i", "anullsrc", "-t", "1", "-c:v", "mpeg4",
             "-c:a", "aac", "-f", "dash", "stream.mpd",
         ], cwd=fixture, check=True, timeout=20)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-i", "stream.mpd", "-map", "0:v", "-map", "0:a",
+            "-c", "copy", "combined.mp4",
+        ], cwd=fixture, check=True, timeout=20)
         with HTTPServer(("127.0.0.1", 0), partial(LocalVideo, directory=fixture)) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -100,6 +117,15 @@ class EngineTests(unittest.TestCase):
                 self.assertEqual({"audio", "video"},
                                  {s["codec_type"] for s in json.loads(streams.stdout)["streams"]})
                 self.assertEqual([], list(self.folder.glob("*.mp4")))
+                result = downloader.download(str(self.root), str(self.folder),
+                    f"http://127.0.0.1:{server.server_port}/combined.mp4", "VIDEOS", 1, self.listener,
+                    "VIDEO", shutil.which("ffmpeg"), json.dumps({"quality": "AUDIO"}))
+                self.assertEqual("", result)
+                streams = subprocess.run([
+                    "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                    "-of", "json", "pipe:0",
+                ], input=self.listener.saved[-1], capture_output=True, check=True, timeout=20)
+                self.assertEqual(["audio"], [s["codec_type"] for s in json.loads(streams.stdout)["streams"]])
             finally:
                 server.shutdown()
                 thread.join()
@@ -144,6 +170,123 @@ class EngineTests(unittest.TestCase):
                 with patch.object(pkg.extractor, "find", return_value=album):
                     self.assertEqual("", self.run_job(url, "IMAGES", 2))
                 self.assertEqual([LocalImage.data] * 2, self.listener.saved)
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_gallery_preview_selection_archive_and_cbz(self):
+        from gallery_dl.extractor.common import Extractor, Message
+
+        pkg = engine.current(self.root)
+        with HTTPServer(("127.0.0.1", 0), LocalImage) as server:
+            class LocalAlbum(Extractor):
+                category = "local"
+                filename_fmt = "{filename}.{extension}"
+                archive_fmt = "{id}"
+
+                def items(self):
+                    yield Message.Directory, "", {"title": "Test album"}
+                    for n in range(1, 4):
+                        link = f"http://127.0.0.1:{server.server_port}/{n}.png"
+                        yield Message.Url, link, {"filename": f"page-{n}", "id": n, "extension": "png"}
+
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            url = "https://example.org/test-album"
+            try:
+                with patch.object(pkg.extractor, "find", side_effect=lambda _: LocalAlbum(re.match(".*", url))):
+                    info = json.loads(preview.inspect(str(self.root), url, "AUTO", "IMAGES", self.listener, ""))
+                    self.assertEqual("Test album", info["title"])
+                    self.assertEqual(["page-1", "page-2", "page-3"], [item["title"] for item in info["entries"]])
+                    self.assertEqual([], self.listener.names)
+                    options = {"selected": [info["entries"][1]["key"]]}
+                    self.assertEqual("", downloader.download(str(self.root), str(self.folder), url,
+                        "IMAGES", 0, self.listener, settings=json.dumps(options)))
+                    self.assertEqual(["page-2.png"], self.listener.names)
+                    self.assertEqual("", self.run_job(url, "IMAGES"))
+                    self.assertEqual(["page-2.png", "page-1.png", "page-3.png"], self.listener.names)
+                    self.assertEqual("", self.run_job(url, "IMAGES"))
+                    self.assertEqual(3, len(self.listener.names))
+
+                    options = {"cbz": True, "selected": [info["entries"][0]["key"], info["entries"][2]["key"]]}
+                    for _ in range(2):
+                        self.assertEqual("", downloader.download(str(self.root), str(self.folder), url,
+                            "ALL", 0, self.listener, settings=json.dumps(options)))
+                    self.assertEqual(4, len(self.listener.names))
+                    self.assertTrue(self.listener.names[-1].endswith(".cbz"))
+                    with ZipFile(io.BytesIO(self.listener.saved[-1])) as comic:
+                        self.assertEqual(["000001.png", "000002.png"], comic.namelist())
+                        self.assertEqual(LocalImage.data, comic.read("000002.png"))
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_video_preview_playlist_quality_audio_and_subtitles(self):
+        import yt_dlp
+        from yt_dlp.extractor.common import InfoExtractor
+
+        fixture = self.folder / "fixture"
+        fixture.mkdir()
+        (fixture / "sd.mp4").write_bytes(b"synthetic SD video")
+        (fixture / "hd.mp4").write_bytes(b"synthetic HD video")
+        (fixture / "audio.m4a").write_bytes(b"synthetic audio")
+        (fixture / "en.vtt").write_text("WEBVTT\n\n00:00.000 --> 00:01.000\nTest caption\n")
+        with HTTPServer(("127.0.0.1", 0), partial(LocalVideo, directory=fixture)) as server:
+            base = f"http://127.0.0.1:{server.server_port}"
+            root = "https://fixture.invalid/"
+
+            class LocalIE(InfoExtractor):
+                _VALID_URL = r"https://fixture\.invalid/(?P<id>playlist|a|b)"
+
+                def _real_extract(self, url):
+                    identifier = self._match_id(url)
+                    if identifier == "playlist":
+                        return self.playlist_result([
+                            self.url_result(root + item, self.ie_key(), item, "Clip " + item)
+                            for item in ("a", "b")
+                        ], identifier, "Test playlist")
+                    return {
+                        "id": identifier, "title": "Clip " + identifier, "duration": 1,
+                        "formats": [
+                            {"url": base + "/sd.mp4", "format_id": "sd", "height": 360, "ext": "mp4",
+                             "vcodec": "h264", "acodec": "aac"},
+                            {"url": base + "/hd.mp4", "format_id": "hd", "height": 1440, "ext": "mp4",
+                             "vcodec": "h264", "acodec": "aac"},
+                            {"url": base + "/audio.m4a", "format_id": "audio", "ext": "m4a",
+                             "vcodec": "none", "acodec": "aac"},
+                        ],
+                        "subtitles": {"en": [{"url": base + "/en.vtt", "ext": "vtt"}]},
+                    }
+
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            original = yt_dlp.YoutubeDL
+
+            def local_downloader(options):
+                instance = original(options, auto_init=False)
+                instance.add_info_extractor(LocalIE())
+                return instance
+
+            def save(link, **options):
+                return downloader.download(str(self.root), str(self.folder), root + link,
+                    "VIDEOS", 0, self.listener, "VIDEO", settings=json.dumps(options))
+
+            try:
+                with patch.object(yt_dlp, "YoutubeDL", side_effect=local_downloader):
+                    info = json.loads(preview.inspect(str(self.root), root + "playlist", "VIDEO",
+                                                     "ALL", self.listener, ""))
+                    self.assertEqual("playlist", info["kind"], info)
+                    self.assertEqual(["Clip a", "Clip b"], [entry["title"] for entry in info["entries"]])
+                    selected = [info["entries"][1]["key"]]
+                    self.assertEqual("", save("playlist", quality="SD", subtitles="en", selected=selected))
+                    self.assertEqual(2, len(self.listener.names))
+                    self.assertTrue(all("Clip_b" in name for name in self.listener.names), self.listener.names)
+                    self.assertEqual(b"synthetic SD video", self.listener.saved[0])
+                    self.assertIn(b"Test caption", self.listener.saved[1])
+                    self.assertEqual("", save("playlist", quality="SD", subtitles="en", selected=selected))
+                    self.assertEqual(2, len(self.listener.names))
+                    self.assertEqual("", save("b", quality="AUDIO"))
+                    self.assertEqual(b"synthetic audio", self.listener.saved[-1])
             finally:
                 server.shutdown()
                 worker.join()

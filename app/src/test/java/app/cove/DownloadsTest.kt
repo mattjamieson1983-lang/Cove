@@ -1,6 +1,8 @@
 package app.cove
 
 import android.content.Context
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
@@ -68,6 +70,61 @@ class DownloadsTest {
         store.transition(task.id, Phase.RUNNING)
         assertEquals(Phase.CANCELLED, store.find(task.id)?.phase)
         store.close()
+    }
+
+    @Test fun preservesBatchOptionsAndSavedLinksAfterClearingHistory() {
+        val app = RuntimeEnvironment.getApplication()
+        val urls = extractLinks("one https://example.org/a\nhttps://example.org/b https://example.org/a")
+            .distinct().toList()
+        val options = Options(backend = Backend.VIDEO, quality = Quality.HD, subtitles = "en,fr",
+            destination = "content://test/tree/primary%3Acove", unmetered = true, selected = setOf("vid"))
+        Downloads(app).use { store ->
+            val tasks = store.addBatch(urls, options)
+            assertEquals(urls, tasks.map { it.url })
+            assertEquals(tasks.first().id, store.next(unmetered = true)?.id)
+            assertNull(store.next(unmetered = false))
+            store.bookmark(urls.first(), "Saved video", options)
+            store.transition(tasks.first().id, Phase.COMPLETE)
+            store.clearFinished()
+        }
+        Downloads(app).use { store ->
+            val remaining = store.items.value.single()
+            assertEquals(urls.last(), remaining.url)
+            assertEquals(Phase.QUEUED, remaining.phase)
+            assertEquals(options, remaining.options)
+            assertEquals(options, store.bookmarks.value.single().options)
+        }
+    }
+
+    @Test fun archiveSurvivesHistoryAndIsScopedToDestination() {
+        val app = RuntimeEnvironment.getApplication()
+        val url = "https://example.org/post"
+        Downloads(app).use { store ->
+            val transfer = store.add(url, Options())
+            store.transition(transfer.id, Phase.RUNNING)
+            assertFalse(store.skip(transfer.id, "page-one"))
+            store.saved(transfer.id, listOf(SavedFile("content://a", "a.png", "image/png")), "page-one")
+            store.transition(transfer.id, Phase.COMPLETE)
+            store.clearFinished()
+        }
+        Downloads(app).use { store ->
+            val sameFolder = store.add(url, Options())
+            assertTrue(store.skip(sameFolder.id, "page-one"))
+            assertEquals(1, store.find(sameFolder.id)?.skipped)
+            val otherFolder = store.add(url, Options(destination = "content://saf/tree/another"))
+            assertFalse(store.skip(otherFolder.id, "page-one"))
+            val override = store.add(url, Options(skipExisting = false))
+            assertFalse(store.skip(override.id, "page-one"))
+        }
+    }
+
+    @Test fun schedulesSavedNetworkConstraintOnce() {
+        val app = RuntimeEnvironment.getApplication()
+        UnmeteredDownloads.schedule(app)
+        UnmeteredDownloads.schedule(app)
+        val job = app.getSystemService(JobScheduler::class.java).allPendingJobs.single()
+        assertEquals(JobInfo.NETWORK_TYPE_UNMETERED, job.networkType)
+        assertTrue(job.isPersisted)
     }
 
     @Test fun clearingHistoryKeepsActiveTransfersAndSavedFiles() {

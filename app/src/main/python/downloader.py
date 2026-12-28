@@ -1,9 +1,13 @@
 """Bridge the download engines to Android."""
+from contextlib import contextmanager
+import hashlib
+import json
 import logging
 from pathlib import Path
 import re
 import time
 from urllib.parse import urlsplit
+from zipfile import ZIP_STORED, ZipFile
 
 import engine
 
@@ -22,13 +26,19 @@ class _SaveError(BaseException):
 
 
 class _Output(logging.Handler):
-    def __init__(self, target, folder, limit, media):
+    def __init__(self, target, folder, limit, media, settings):
         super().__init__(logging.ERROR)
         self.target = target
         self.folder = Path(folder).resolve()
         self.limit = limit
         self.media = media
+        self.settings = settings
+        self.selected = set(settings.get("selected", []))
         self.saved = 0
+        self.skipped = 0
+        self.checked = {}
+        self.key = ""
+        self.comic = None
         self.error = ""
         self.last = 0
 
@@ -61,25 +71,88 @@ class _Output(logging.Handler):
         return (self.media == "ALL" or
                 ext.lower() in (IMAGES if self.media == "IMAGES" else VIDEOS))
 
-    def success(self, path):
+    def accepts(self, key):
+        return not self.selected or key in self.selected
+
+    def already_saved(self, key):
+        self.poll()
+        if key not in self.checked:
+            self.checked[key] = self.target.shouldSkip(key)
+            if self.checked[key]:
+                self.skipped += 1
+        return self.checked[key]
+
+    def publish(self, paths, key):
+        try:
+            self.target.save(json.dumps([str(path) for path in paths]), key)
+        except Exception as exc:
+            raise _SaveError("Could not save the file. Check available storage and folder access.") from exc
+        for path in paths:
+            path.unlink()
+
+    def success(self, path, key=None, subtitles=()):
         self.poll()
         source = Path(path).resolve()
         if source.parent != self.folder or not source.is_file():
             raise _SaveError("Unexpected download output path.")
-        if not self.matches(source.suffix[1:]):
+        if not self.matches(source.suffix[1:]) and self.settings.get("quality") != "AUDIO":
             source.unlink()
             return
-        try:
-            self.target.save(str(source))
-        except Exception as exc:
-            raise _SaveError("Could not save the file. Check available storage.") from exc
-        source.unlink()
+        if self.comic is not None:
+            self.comic.write(source, f"{self.saved + 1:06d}{source.suffix.lower()}")
+            source.unlink()
+        else:
+            files = [source]
+            for subtitle in subtitles:
+                sidecar = Path(subtitle).resolve()
+                if sidecar.parent != self.folder or not sidecar.is_file():
+                    raise _SaveError("Could not find a downloaded subtitle.")
+                if sidecar not in files:
+                    files.append(sidecar)
+            self.publish(files, key or self.key)
         self.saved += 1
         if self.limit and self.saved >= self.limit:
             raise _Finished()
 
 
-def _yt_options(ffmpeg):
+def _stable_key(prefix, *parts):
+    encoded = json.dumps(parts, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return prefix + hashlib.sha256(encoded).hexdigest()
+
+
+def _gallery_key(pkg, extractor, link, data):
+    template = extractor.archive_fmt
+    if template and extractor.category != "directlink":
+        try:
+            missing = "__cove_missing_identity__"
+            identity = pkg.job.formatter.parse(template, missing).format_map(data)
+            if missing not in identity and identity.strip(" _-./"):
+                return _stable_key("g", extractor.category, identity)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            pass
+    return _stable_key("g", extractor.category, link)
+
+
+def _video_selection(info):
+    return _stable_key("v", str(info.get("id") or ""))
+
+
+def _video_key(info, settings):
+    return _stable_key("y", info.get("extractor_key") or info.get("extractor"),
+                       str(info.get("id") or info.get("webpage_url") or ""),
+                       settings.get("quality", "BEST"), settings.get("subtitles", ""))
+
+
+def _yt_options(ffmpeg, settings=None):
+    settings = settings or {}
+    quality = settings.get("quality", "BEST")
+    height = {"HD": 1080, "SD": 720}.get(quality)
+    selector = "bestvideo+bestaudio/best" if ffmpeg else "best"
+    if quality == "AUDIO":
+        selector = "bestaudio/best" if ffmpeg else "bestaudio"
+    elif height:
+        cap = f"[height<=?{height}]"
+        selector = f"bestvideo{cap}+bestaudio/best{cap}" if ffmpeg else f"best{cap}"
     options = {
         "quiet": True,
         "noprogress": True,
@@ -91,7 +164,7 @@ def _yt_options(ffmpeg):
         "socket_timeout": 20,
         "retries": 2,
         "fragment_retries": 2,
-        "format": "bestvideo+bestaudio/best" if ffmpeg else "best",
+        "format": selector,
     }
     if ffmpeg:
         options["ffmpeg_location"] = ffmpeg
@@ -113,11 +186,13 @@ class _YtLog:
 
 
 def _video_download(url, out, ffmpeg):
-    if out.media == "IMAGES":
+    if out.media == "IMAGES" or out.settings.get("cbz"):
         return "Use gallery-dl to download images."
 
     from yt_dlp import YoutubeDL
-    from yt_dlp.utils import DownloadError
+    from yt_dlp.postprocessor.common import PostProcessor
+    from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
+    from yt_dlp.utils import DownloadError, PostProcessingError
 
     def progress(event):
         if event["status"] == "downloading":
@@ -125,7 +200,40 @@ def _video_download(url, out, ffmpeg):
                          event.get("downloaded_bytes"), None)
         out.poll()
 
-    options = _yt_options(ffmpeg)
+    def match(info, *, incomplete):
+        out.poll()
+        if info.get("is_live"):
+            return "Live broadcasts are not supported."
+        if incomplete:
+            return None
+        if not out.accepts(_video_selection(info)):
+            return "Not selected."
+        if out.already_saved(_video_key(info, out.settings)):
+            return "Already saved."
+        return None
+
+    class Publish(PostProcessor):
+        def run(self, info):
+            path = Path(info["filepath"])
+            if out.settings.get("quality") == "AUDIO" and info.get("vcodec") != "none":
+                out.poll()
+                # Use a container the bundled FFmpeg can mux without an encoder.
+                audio = path.with_name(f"{path.stem}.audio.mka")
+                try:
+                    FFmpegPostProcessor(self._downloader).run_ffmpeg(
+                        str(path), str(audio), ["-map", "0:a:0", "-c:a", "copy", "-vn"])
+                except PostProcessingError as exc:
+                    raise _SaveError("Could not extract the original audio track.") from exc
+                path.unlink()
+                path = audio
+            subtitles = [sub["filepath"] for sub in (info.get("requested_subtitles") or {}).values()
+                         if sub.get("filepath")]
+            out.success(path, _video_key(info, out.settings), subtitles)
+            return [], info
+
+    languages = out.settings.get("subtitles", "").split(",")
+    languages = [re.escape(lang.strip()) for lang in languages if re.fullmatch(r"[\w-]{1,24}", lang.strip())]
+    options = _yt_options(ffmpeg, out.settings)
     options.update({
         "logger": _YtLog(out),
         "outtmpl": {"default": str(out.folder / "%(title).160B [%(id)s].%(ext)s")},
@@ -133,25 +241,38 @@ def _video_download(url, out, ffmpeg):
         "windowsfilenames": True,
         "progress_hooks": [progress],
         "postprocessor_hooks": [progress],
-        "post_hooks": [out.success],
-        "match_filter": lambda info, *, incomplete: (
-            "Live broadcasts are not supported." if info.get("is_live") else None),
+        "match_filter": match,
+        "writesubtitles": bool(languages),
+        "subtitleslangs": languages,
+        "subtitlesformat": "vtt/srt/best",
     })
     with YoutubeDL(options) as ydl:
+        ydl.add_post_processor(Publish(ydl), "after_move")
         try:
             ydl.extract_info(url, download=True)
         except DownloadError as exc:
             if not out.error:
                 out.report(str(exc))
             return out.error
-    return "" if out.saved else "No matching files found with yt-dlp."
+    return "" if out.saved or out.skipped else "No matching files found with yt-dlp."
 
 
-def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg=""):
-    parts = urlsplit(url)
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username is not None:
+def _http_url(url):
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("https", "http") and bool(parts.hostname) and parts.username is None
+    except ValueError:
+        return False
+
+
+def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="", settings="{}"):
+    if not _http_url(url):
         return "Enter a valid HTTP or HTTPS gallery link."
-    out = _Output(target, folder, limit, media)
+    settings = json.loads(settings)
+    comic = bool(settings.get("cbz"))
+    out = _Output(target, folder, limit, "IMAGES" if comic else media, settings)
     gallery_dir = Path(modules)
     video_dir = gallery_dir.with_name(engine.VIDEO)
     try:
@@ -161,6 +282,8 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
                 engine.current(video_dir, engine.VIDEO)
             if backend == "VIDEO":
                 return _video_download(url, out, ffmpeg)
+            if comic:
+                return _comic_download(gallery_dir, url, out, ffmpeg)
             return _gallery_download(gallery_dir, url, out, backend == "AUTO", ffmpeg)
     except _Finished:
         return ""
@@ -168,23 +291,53 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
         return str(exc)
 
 
-def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
-    with engine.session_lock:
-        pkg = engine.current(modules)
-        cfg = pkg.config
+@contextmanager
+def _gallery_config(pkg, ffmpeg, folder=None):
+    cfg = pkg.config
+    cfg.clear()
+    options = _yt_options(ffmpeg)
+    configuration = {
+        "directory": [], "parent-directory": False, "async": False, "timeout": 20,
+        "retries": 2, "sleep-429": 5, "path-restrict": "windows", "postprocess": False,
+        "ytdl": {"raw-options": options},
+    }
+    if folder is not None:
+        configuration["base-directory"] = str(folder)
+    cfg.setg("extractor", configuration)
+    cfg.setg("downloader", {
+        "progress": 0.0, "sleep-429": 5,
+        "ytdl": {"enabled": True, "progress": 0.0, "raw-options": options},
+    })
+    cfg.setg("output", {"mode": "null"})
+    cfg.setg("cache", {"file": ":memory:"})
+    try:
+        yield
+    finally:
         cfg.clear()
-        cfg.setg("extractor", {
-            "base-directory": str(out.folder), "directory": [], "parent-directory": False,
-            "async": False, "timeout": 20, "retries": 2, "sleep-429": 5,
-            "path-restrict": "windows", "postprocess": False,
-            "ytdl": {"raw-options": _yt_options(ffmpeg)},
-        })
-        cfg.setg("downloader", {
-            "progress": 0.0, "sleep-429": 5,
-            "ytdl": {"enabled": True, "progress": 0.0, "raw-options": _yt_options(ffmpeg)},
-        })
-        cfg.setg("output", {"mode": "null"})
-        cfg.setg("cache", {"file": ":memory:"})
+
+
+def _comic_download(modules, url, out, ffmpeg):
+    key = _stable_key("c", url, sorted(out.selected), out.limit)
+    if out.already_saved(key):
+        return ""
+    host = re.sub(r"[^a-zA-Z0-9._-]", "_", urlsplit(url).hostname)[:72]
+    path = out.folder / f"{host}-{key[1:9]}.cbz"
+    with ZipFile(path, "w", ZIP_STORED) as comic:
+        out.comic = comic
+        try:
+            error = _gallery_download(modules, url, out, False, ffmpeg)
+        except _Finished:
+            out.poll()
+            error = ""
+    if not error and out.saved:
+        out.poll()
+        out.publish([path], key)
+    return error
+
+
+def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
+    pkg = engine.current(modules)
+    with _gallery_config(pkg, ffmpeg, out.folder):
 
         class GalleryJob(pkg.job.DownloadJob):
             def __init__(self, *args, **kwargs):
@@ -198,6 +351,14 @@ def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
                     return
                 if ext and not out.matches(ext):
                     return
+                if self.pathfmt is None:
+                    self.initialize(data)
+                key = _gallery_key(pkg, self.extractor, link, data)
+                if not out.accepts(key):
+                    return
+                if out.comic is None and out.already_saved(key):
+                    return
+                out.key = key
                 super().handle_url(link, data)
 
             def handle_queue(self, link, data):
@@ -216,11 +377,10 @@ def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
             code = job.run()
             if code:
                 return out.error or f"gallery-dl stopped with error {code}."
-            if not out.saved:
+            if not out.saved and not out.skipped:
                 return "No matching files found. Check the link and your media filter."
         except Exception:
             return out.error or "Could not read this gallery. Check the link or update gallery-dl."
         finally:
             log.removeHandler(out)
-            cfg.clear()
         return ""

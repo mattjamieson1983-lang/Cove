@@ -141,7 +141,7 @@ private fun appearanceColors(settings: AppearanceSettings, isDark: Boolean): Col
     )
 }
 
-private enum class Page { HOME, HISTORY, SETTINGS }
+private enum class Page { HOME, HISTORY, SETTINGS, SAVED }
 
 @Composable
 fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) -> Unit) {
@@ -157,22 +157,26 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
     val isDark = theme.mode == Appearance.Dark || theme.mode == Appearance.System && isSystemInDarkTheme()
     LaunchedEffect(isDark) { setBars(isDark) }
     var options by remember {
-        mutableStateOf(Options(Media.valueOf(prefs.getString("media", "ALL")!!),
+        val previous = Options(Media.valueOf(prefs.getString("media", "ALL")!!),
             prefs.getInt("limit", 0), prefs.getBoolean("bySite", true),
-            Backend.valueOf(prefs.getString("backend", "AUTO")!!)))
+            Backend.valueOf(prefs.getString("backend", "AUTO")!!))
+        mutableStateOf(prefs.getString("defaults", null)?.let(Options::read) ?: previous)
     }
     val rows by app.downloads.items.collectAsStateWithLifecycle()
+    val bookmarks by app.downloads.bookmarks.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var link by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     var showOptions by rememberSaveable { mutableStateOf(false) }
+    var showBatch by rememberSaveable { mutableStateOf(false) }
+    var previewUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var selection by rememberSaveable { mutableStateOf<Long?>(null) }
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val enqueue = { url: String, settings: Options ->
-        DownloadService.enqueue(context, url, settings)
-        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked", false) &&
+    val enqueue = { urls: List<String>, settings: Options ->
+        DownloadService.enqueue(context, urls, settings)
+        if (!settings.unmetered && Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked", false) &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             prefs.edit().putBoolean("asked", true).apply()
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -180,9 +184,15 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
     }
     val startDownload = { url: String ->
         focus.clearFocus()
-        enqueue(url, options)
+        enqueue(listOf(url), options)
         link = ""
         error = ""
+    }
+    val currentUrl = {
+        val text = link.trim()
+        extractLink(text)?.takeIf { !text.any(Char::isWhitespace) }.also {
+            if (it == null) error = "Enter one HTTP or HTTPS link."
+        }
     }
     val clipboardLink = {
         val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
@@ -194,12 +204,16 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
             page = Page.HOME
             selection = null
             showOptions = false
+            showBatch = false
+            previewUrl = null
             link = shared
             error = if (shared.isEmpty()) "No gallery link in the shared text." else ""
             consume()
         }
     }
-    BackHandler(page != Page.HOME && !showOptions && selection == null) { page = Page.HOME }
+    BackHandler(page != Page.HOME && !showOptions && !showBatch && previewUrl == null && selection == null) {
+        page = Page.HOME
+    }
     MaterialTheme(colorScheme = appearanceColors(theme, isDark)) {
         Surface(Modifier.fillMaxSize(), color = colors.surface) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
@@ -217,6 +231,9 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                                 else startDownload(pasted)
                             },
                             configure = { focus.clearFocus(); showOptions = true },
+                            preview = { currentUrl()?.let { focus.clearFocus(); previewUrl = it } },
+                            batch = { focus.clearFocus(); showBatch = true },
+                            saved = { focus.clearFocus(); page = Page.SAVED },
                             settings = { page = Page.SETTINGS },
                             history = { page = Page.HISTORY },
                             select = { selection = it },
@@ -229,14 +246,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                                     }
                                 }
                             },
-                            download = {
-                                val url = extractLink(link.trim())
-                                if (url == null || link.trim().any { it.isWhitespace() }) {
-                                    error = "Enter one HTTP or HTTPS gallery link."
-                                } else {
-                                    startDownload(url)
-                                }
-                            })
+                            download = { currentUrl()?.let(startDownload) })
                         Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it })
                         Page.SETTINGS -> Settings(app.engine, options, theme, {
                             theme = it
@@ -244,19 +254,40 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                                 .putBoolean("wallpaperColors", it.wallpaperColors)
                                 .putBoolean("oledBlack", it.oledBlack).apply()
                         }, { showOptions = true }, { page = Page.HOME })
+                        Page.SAVED -> SavedScreen(bookmarks, { page = Page.HOME }, {
+                            enqueue(listOf(it.url), it.options)
+                            page = Page.HISTORY
+                        }, { app.downloads.removeBookmark(it.id) })
                     }
                 }
             }
         }
         if (showOptions) OptionsSheet(options, { showOptions = false }) {
             options = it
-            prefs.edit().putString("media", it.media.name).putInt("limit", it.limit)
-                .putBoolean("bySite", it.bySite).putString("backend", it.backend.name).apply()
+            prefs.edit().putString("defaults", it.json().toString()).apply()
             showOptions = false
+        }
+        if (showBatch) BatchSheet(options, { showBatch = false }) { urls, settings ->
+            enqueue(urls, settings)
+            showBatch = false
+            page = Page.HISTORY
+        }
+        previewUrl?.let { url ->
+            PreviewSheet(url, options, app.engine, { previewUrl = null }, download = {
+                enqueue(listOf(url), it)
+                link = ""
+                previewUrl = null
+            }, save = { title, settings ->
+                app.downloads.bookmark(url, title, settings)
+                link = ""
+                previewUrl = null
+                page = Page.SAVED
+            })
         }
         rows.firstOrNull { it.id == selection }?.let { item ->
             Details(item, app.downloads, { selection = null }) {
-                enqueue(item.url, item.options)
+                val settings = if (item.phase == Phase.COMPLETE) item.options.copy(skipExisting = false) else item.options
+                enqueue(listOf(item.url), settings)
                 selection = null
             }
         }
@@ -267,6 +298,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
 private fun Home(
     link: String, error: String, options: Options, rows: List<Transfer>,
     edit: (String) -> Unit, paste: () -> Unit, downloadClipboard: () -> Unit, configure: () -> Unit,
+    preview: () -> Unit, batch: () -> Unit, saved: () -> Unit,
     settings: () -> Unit, history: () -> Unit, select: (Long) -> Unit,
     clearRecent: () -> Unit, download: () -> Unit
 ) {
@@ -285,7 +317,7 @@ private fun Home(
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                SectionTitle("Gallery link", Modifier.weight(1f))
+                SectionTitle("Media link", Modifier.weight(1f))
                 TextButton({ context.view(SITES) }, contentPadding = PaddingValues(4.dp)) {
                     Text("Supported sites", fontSize = 13.sp)
                     Spacer(Modifier.width(4.dp))
@@ -327,7 +359,12 @@ private fun Home(
                     Text("Download clipboard link")
                 }
             }
-            Spacer(Modifier.height(26.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (link.isNotEmpty()) TextButton(preview) { Text("Preview") }
+                TextButton(batch) { Text("Batch links") }
+                TextButton(saved) { Text("Saved for later") }
+            }
+            Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("Recent downloads", Modifier.weight(1f))
                 TextButton(history, contentPadding = PaddingValues(4.dp)) {
@@ -356,7 +393,7 @@ private fun Home(
         AlertDialog(
             onDismissRequest = { showClearHistory = false },
             title = { Text("Clear download history?") },
-            text = { Text("Remove completed, failed, and cancelled entries from history. Saved files stay in Downloads, and active downloads continue.") },
+            text = { Text("Remove completed, failed, and cancelled entries from history. Saved files stay in their folders, and active downloads continue.") },
             dismissButton = { TextButton({ showClearHistory = false }) { Text("Cancel") } },
             confirmButton = {
                 TextButton({

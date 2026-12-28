@@ -1,6 +1,12 @@
 package app.cove
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -58,14 +64,7 @@ fun Settings(
         SectionTitle("Downloads")
         Spacer(Modifier.height(4.dp))
         OptionRow(Icons.Rounded.Tune, "Download options", options.summary, configure)
-        OptionRow(Icons.Outlined.Folder, "Save location",
-            if (options.bySite) "Downloads/Cove by site" else "Downloads/Cove") {
-            try {
-                context.startActivity(android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS))
-            } catch (_: android.content.ActivityNotFoundException) {
-                context.message("Open Downloads/Cove in your file manager.")
-            }
-        }
+        OptionRow(Icons.Outlined.Folder, "Default save folder", folderLabel(options), configure)
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = colors.outlineVariant)
         OptionRow(Icons.Outlined.Language, "Supported sites", "gallery-dl documentation", { context.view(SITES) })
         OptionRow(Icons.Outlined.Info, "About Cove", "Version " + BuildConfig.VERSION_NAME + "  ·  Licenses", { showLicense = true })
@@ -181,33 +180,79 @@ fun <T> Choices(items: List<T>, current: T, title: (T) -> String, select: (T) ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OptionsSheet(options: Options, close: () -> Unit, save: (Options) -> Unit) {
+fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = false,
+    languages: List<String> = emptyList(), save: (Options) -> Unit) {
+    val context = LocalContext.current
     var media by rememberSaveable { mutableStateOf(options.media) }
     var backend by rememberSaveable { mutableStateOf(options.backend) }
     var maximum by rememberSaveable { mutableStateOf(options.limit.takeIf { it > 0 }?.toString().orEmpty()) }
     var bySite by rememberSaveable { mutableStateOf(options.bySite) }
+    var destination by rememberSaveable { mutableStateOf(options.destination) }
+    var quality by rememberSaveable { mutableStateOf(options.quality) }
+    var subtitles by rememberSaveable { mutableStateOf(options.subtitles) }
+    var skipExisting by rememberSaveable { mutableStateOf(options.skipExisting) }
+    var unmetered by rememberSaveable { mutableStateOf(options.unmetered) }
+    var cbz by rememberSaveable { mutableStateOf(options.cbz) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                destination = uri.toString()
+            } catch (_: SecurityException) {
+                context.message("Couldn’t keep access to that folder. Choose another folder.")
+            }
+        }
+    }
     val valid = maximum.isEmpty() || (maximum.toIntOrNull() ?: 0) > 0
     val compatible = media != Media.IMAGES || backend != Backend.VIDEO
+    val useVideo = backend != Backend.GALLERY && media != Media.IMAGES && !cbz
+    val codes = subtitles.split(',').map(String::trim).filter(String::isNotEmpty)
+    val validLanguages = !useVideo || codes.all { it.matches(Regex("[A-Za-z0-9-]{1,24}")) }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).imePadding()) {
             Text("Download options", fontWeight = FontWeight.SemiBold, fontSize = 24.sp)
-            Text("Applies to new downloads until you change it.", Modifier.padding(top = 4.dp),
+            Text(if (perDownload) "These settings apply to this selection." else "Applies to new downloads until you change it.",
+                Modifier.padding(top = 4.dp),
                 fontSize = 14.sp, color = colors.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             Text("Media type", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
-            Choices(Media.entries, media, { it.title }) { media = it }
+            Choices(Media.entries, media, { it.title }) {
+                media = it
+                if (it != Media.IMAGES) cbz = false
+            }
             Spacer(Modifier.height(22.dp))
             Text("Download engine", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
-            Choices(Backend.entries, backend, { it.title }) { backend = it }
+            Choices(Backend.entries, backend, { it.title }) {
+                backend = it
+                if (it == Backend.VIDEO) cbz = false
+            }
             if (!compatible) {
                 Text("Choose Auto or gallery-dl for images.", color = colors.error)
             } else if (backend == Backend.AUTO) {
                 Text("Auto uses yt-dlp when gallery-dl has no extractor for a link.",
                     Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
+            }
+            if (useVideo) {
+                Spacer(Modifier.height(22.dp))
+                Text("yt-dlp quality", fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Choices(Quality.entries, quality, { it.title }) { quality = it }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(subtitles, { subtitles = it.take(180) }, Modifier.fillMaxWidth(),
+                    label = { Text("Subtitle languages") }, placeholder = { Text("en, fr") },
+                    singleLine = true, isError = !validLanguages, shape = softCorners,
+                    supportingText = {
+                        Text(when {
+                            !validLanguages -> "Use language codes separated by commas."
+                            languages.isNotEmpty() -> "Available: " + languages.take(10).joinToString(", ")
+                            else -> "Optional. Saved alongside the video when available."
+                        })
+                    })
             }
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(maximum, { value -> maximum = value.filter { it in '0'..'9' }.take(6) },
@@ -219,18 +264,39 @@ fun OptionsSheet(options: Options, close: () -> Unit, save: (Options) -> Unit) {
                 supportingText = { Text(if (valid) "Leave blank to save every matching file." else "Enter a number greater than zero.") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = softCorners)
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Organize by site", fontWeight = FontWeight.Medium)
-                    Text(if (bySite) "Downloads/Cove/site" else "Downloads/Cove",
-                        color = colors.onSurfaceVariant, fontSize = 14.sp)
+            SectionTitle("Saving")
+            OptionRow(Icons.Outlined.Folder, "Choose folder",
+                folderLabel(options.copy(destination = destination, bySite = bySite))) {
+                folderPicker.launch(destination.takeIf { it.isNotEmpty() }?.let(Uri::parse))
+            }
+            if (destination.isNotEmpty()) TextButton({ destination = "" }) { Text("Use Downloads/Cove") }
+            AppearanceSwitch("Organize by site", "Create a folder for each site", bySite) { bySite = it }
+            AppearanceSwitch("Skip already downloaded", "Remember files saved to this destination",
+                skipExisting) { skipExisting = it }
+            AppearanceSwitch("Unmetered network only", "Queue until Android reports an unmetered connection",
+                unmetered) { unmetered = it }
+            if (backend != Backend.VIDEO) {
+                AppearanceSwitch("Save as CBZ", "Package the gallery’s images into one comic archive", cbz) {
+                    cbz = it
+                    if (it) media = Media.IMAGES
                 }
-                Switch(bySite, { bySite = it })
             }
             Spacer(Modifier.height(24.dp))
-            ActionButton("Save options", Icons.Rounded.Check,
-                { save(Options(media, maximum.toIntOrNull() ?: 0, bySite, backend)) }, valid && compatible)
+            ActionButton("Save options", Icons.Rounded.Check, {
+                save(options.copy(media = media, limit = maximum.toIntOrNull() ?: 0, bySite = bySite,
+                    backend = backend, destination = destination, quality = if (useVideo) quality else Quality.BEST,
+                    subtitles = if (useVideo) codes.distinct().sorted().joinToString(",") else "",
+                    skipExisting = skipExisting, unmetered = unmetered, cbz = cbz))
+            }, valid && compatible && validLanguages)
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+fun folderLabel(options: Options): String {
+    val folder = if (options.destination.isEmpty()) "Downloads/Cove" else {
+        runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(options.destination)) }
+            .getOrDefault("").substringAfterLast('/').substringAfterLast(':').ifEmpty { "Selected folder" }
+    }
+    return if (options.bySite) "$folder/site" else folder
 }

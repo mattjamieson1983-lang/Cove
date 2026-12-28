@@ -8,22 +8,57 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.net.URI
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 class CoveApp : Application() {
     val downloads by lazy { Downloads(this) }
     val engine by lazy { Engine(this) }
+    val runner by lazy { TransferRunner(this) }
 }
 
 enum class Media(val title: String) { ALL("All media"), IMAGES("Images"), VIDEOS("Videos") }
 enum class Backend(val title: String) { AUTO("Auto"), GALLERY("gallery-dl"), VIDEO("yt-dlp") }
+enum class Quality(val title: String) {
+    BEST("Best video"), HD("Up to 1080p"), SD("Up to 720p"), AUDIO("Audio only")
+}
+
 data class Options(
     val media: Media = Media.ALL, val limit: Int = 0, val bySite: Boolean = true,
-    val backend: Backend = Backend.AUTO
+    val backend: Backend = Backend.AUTO, val destination: String = "",
+    val quality: Quality = Quality.BEST, val subtitles: String = "",
+    val skipExisting: Boolean = true, val unmetered: Boolean = false,
+    val cbz: Boolean = false, val selected: Set<String> = emptySet()
 ) {
-    val summary get() = media.title + "  ·  " + when (limit) {
-        0 -> "No limit"
-        1 -> "1 file"
+    val summary get() = (if (cbz) "Comic archive" else if (backend == Backend.VIDEO) quality.title else media.title) +
+        "  ·  " + when {
+        selected.isNotEmpty() -> "${selected.size} selected"
+        limit == 0 -> "No limit"
+        limit == 1 -> "1 file"
         else -> "$limit files max"
+    }
+
+    fun json() = JSONObject()
+        .put("media", media.name).put("limit", limit).put("bySite", bySite).put("backend", backend.name)
+        .put("destination", destination).put("quality", quality.name).put("subtitles", subtitles)
+        .put("skipExisting", skipExisting).put("unmetered", unmetered)
+        .put("cbz", cbz).put("selected", JSONArray(selected.toList()))
+
+    companion object {
+        fun read(encoded: String): Options {
+            val data = JSONObject(encoded)
+            val selected = data.optJSONArray("selected")
+            return Options(
+                Media.valueOf(data.optString("media", Media.ALL.name)), data.optInt("limit"),
+                data.optBoolean("bySite", true), Backend.valueOf(data.optString("backend", Backend.AUTO.name)),
+                data.optString("destination"), Quality.valueOf(data.optString("quality", Quality.BEST.name)),
+                data.optString("subtitles"), data.optBoolean("skipExisting", true),
+                data.optBoolean("unmetered"), data.optBoolean("cbz"),
+                if (selected == null) emptySet() else (0 until selected.length()).mapTo(linkedSetOf()) {
+                    selected.getString(it)
+                }
+            )
+        }
     }
 }
 
@@ -38,18 +73,27 @@ data class Transfer(
     val id: Long, val url: String, val options: Options,
     val created: Long = System.currentTimeMillis(), val phase: Phase = Phase.QUEUED,
     val reason: String = "", val count: Int = 0, val cover: String = "",
-    val bytes: Long = 0, val total: Long = 0
+    val bytes: Long = 0, val total: Long = 0, val skipped: Int = 0
 ) {
     val host = URI(url).host.lowercase().removePrefix("www.")
     val directory = "Download/Cove/" + if (options.bySite) host.take(100) + "/" else ""
+    val archiveScope = options.destination.ifBlank { directory } +
+        if (options.destination.isNotBlank() && options.bySite) "/${host.take(100)}" else ""
     val fileCount get() = if (count == 1) "1 file" else "$count files"
     val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null
 }
 
 data class SavedFile(val uri: String, val name: String, val type: String)
+data class Bookmark(val id: Long, val url: String, val label: String, val options: Options)
 
-fun extractLink(text: String): String? {
-    val match = Regex("""(?i)https?://[^\s<>"']+""").find(text)?.value ?: return null
+const val BATCH_LIMIT = 200
+const val BATCH_TEXT_LIMIT = 256 * 1024
+private val linkPattern = Regex("""(?i)https?://[^\s<>"']+""")
+
+fun extractLinks(text: String): Sequence<String> = linkPattern.findAll(text).mapNotNull { parseLink(it.value) }
+fun extractLink(text: String): String? = extractLinks(text).firstOrNull()
+
+private fun parseLink(match: String): String? {
     val url = match.trimEnd('.', ',', '!', ';').let {
         if (it.endsWith(")") && '(' !in it) it.dropLast(1) else it
     }
@@ -61,21 +105,37 @@ fun extractLink(text: String): String? {
     }.getOrNull()
 }
 
-private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads.db", null, 2) {
+private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads.db", null, 3) {
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE transfers(
             id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT, created INTEGER, media TEXT,
             maximum INTEGER, bySite INTEGER, phase TEXT, reason TEXT DEFAULT '',
-            backend TEXT NOT NULL DEFAULT 'GALLERY')""")
+            backend TEXT NOT NULL DEFAULT 'GALLERY',
+            settings TEXT, unmetered INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0)""")
         db.execSQL("""CREATE TABLE files(id INTEGER PRIMARY KEY,
             task INTEGER REFERENCES transfers(id) ON DELETE CASCADE, uri TEXT, name TEXT, type TEXT)""")
         db.execSQL("CREATE INDEX files_by_task ON files(task)")
+        createLibraryTables(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE transfers ADD COLUMN backend TEXT NOT NULL DEFAULT 'GALLERY'")
         }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE transfers ADD COLUMN settings TEXT")
+            db.execSQL("ALTER TABLE transfers ADD COLUMN unmetered INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE transfers ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0")
+            createLibraryTables(db)
+        }
+    }
+
+    private fun createLibraryTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE archive(
+            destination TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(destination,item))""")
+        db.execSQL("""CREATE TABLE bookmarks(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, label TEXT NOT NULL,
+            settings TEXT NOT NULL, UNIQUE(url, settings))""")
     }
 }
 
@@ -84,27 +144,40 @@ class Downloads(context: Context) : AutoCloseable {
     private val db = HistoryDb(context).writableDatabase
     private val rows = MutableStateFlow<List<Transfer>>(emptyList())
     val items = rows.asStateFlow()
+    private val savedLinks = MutableStateFlow<List<Bookmark>>(emptyList())
+    val bookmarks = savedLinks.asStateFlow()
 
     init {
         db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Interrupted. Retry to start again.'
-            WHERE phase IN ('RUNNING','QUEUED','STOPPING')""")
+            WHERE unmetered=0 AND phase IN ('RUNNING','QUEUED','STOPPING')""")
+        db.execSQL("UPDATE transfers SET phase='QUEUED' WHERE unmetered=1 AND phase='RUNNING'")
+        db.execSQL("UPDATE transfers SET phase='CANCELLED' WHERE unmetered=1 AND phase='STOPPING'")
         rows.value = db.rawQuery("""SELECT t.id, url, created, media, maximum, bySite, phase, reason,
             (SELECT count(*) FROM files WHERE task=t.id),
-            (SELECT uri FROM files WHERE task=t.id ORDER BY id LIMIT 1), backend
+            (SELECT uri FROM files WHERE task=t.id ORDER BY id LIMIT 1), backend, settings, skipped
             FROM transfers t ORDER BY t.id DESC""", null).use { c ->
             buildList {
                 while (c.moveToNext()) add(Transfer(
                     c.getLong(0), c.getString(1),
-                    Options(Media.valueOf(c.getString(3)), c.getInt(4), c.getInt(5) != 0,
+                    c.getString(11)?.let(Options::read) ?: Options(Media.valueOf(c.getString(3)), c.getInt(4), c.getInt(5) != 0,
                         Backend.valueOf(c.getString(10))),
                     c.getLong(2), Phase.valueOf(c.getString(6)), c.getString(7),
-                    c.getInt(8), c.getString(9).orEmpty()
+                    c.getInt(8), c.getString(9).orEmpty(), skipped = c.getInt(12)
                 ))
             }
         }
+        refreshBookmarks()
     }
 
-    @Synchronized fun add(url: String, options: Options): Transfer {
+    fun add(url: String, options: Options): Transfer = addBatch(listOf(url), options).single()
+
+    @Synchronized fun addBatch(urls: List<String>, options: Options): List<Transfer> {
+        val entries = transaction { urls.map { insert(it, options) } }
+        rows.value = entries.asReversed() + rows.value
+        return entries
+    }
+
+    private fun insert(url: String, options: Options): Transfer {
         val now = System.currentTimeMillis()
         val id = db.insertOrThrow("transfers", null, ContentValues().apply {
             put("url", url)
@@ -113,16 +186,25 @@ class Downloads(context: Context) : AutoCloseable {
             put("maximum", options.limit)
             put("bySite", options.bySite)
             put("backend", options.backend.name)
+            put("settings", options.json().toString())
+            put("unmetered", if (options.unmetered) 1 else 0)
             put("phase", Phase.QUEUED.name)
         })
-        val item = Transfer(id, url, options, now)
-        rows.value = listOf(item) + rows.value
-        return item
+        return Transfer(id, url, options, now)
     }
 
     fun find(id: Long) = rows.value.firstOrNull { it.id == id }
 
     override fun close() = db.close()
+
+    private fun <T> transaction(block: () -> T): T {
+        db.beginTransaction()
+        return try {
+            block().also { db.setTransactionSuccessful() }
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     private fun replace(entry: Transfer) {
         rows.value = rows.value.map { if (it.id == entry.id) entry else it }
@@ -134,8 +216,16 @@ class Downloads(context: Context) : AutoCloseable {
         db.update("transfers", ContentValues().apply {
             put("phase", phase.name)
             put("reason", reason)
+            put("skipped", item.skipped)
         }, "id=?", arrayOf(id.toString()))
         replace(item.copy(phase = phase, reason = reason, bytes = 0, total = 0))
+    }
+
+    @Synchronized fun next(unmetered: Boolean): Transfer? {
+        val item = rows.value.lastOrNull { it.phase == Phase.QUEUED && it.options.unmetered == unmetered }
+            ?: return null
+        transition(item.id, Phase.RUNNING)
+        return item
     }
 
     @Synchronized fun cancel(id: Long) {
@@ -151,16 +241,57 @@ class Downloads(context: Context) : AutoCloseable {
         if (item.phase == Phase.RUNNING) replace(item.copy(bytes = bytes, total = total))
     }
 
-    @Synchronized fun saved(id: Long, file: SavedFile) {
-        val item = find(id) ?: return
-        db.insertOrThrow("files", null, ContentValues().apply {
-            put("task", id)
-            put("uri", file.uri)
-            put("name", file.name)
-            put("type", file.type)
-        })
-        replace(item.copy(count = item.count + 1, cover = item.cover.ifEmpty { file.uri },
+    @Synchronized fun skip(id: Long, key: String): Boolean {
+        val item = find(id) ?: return false
+        if (!item.options.skipExisting) return false
+        val found = db.rawQuery("SELECT 1 FROM archive WHERE destination=? AND item=?",
+            arrayOf(item.archiveScope, key)).use { it.moveToFirst() }
+        if (found) replace(item.copy(skipped = item.skipped + 1))
+        return found
+    }
+
+    fun saved(id: Long, file: SavedFile) = saved(id, listOf(file), "")
+
+    @Synchronized fun saved(id: Long, files: List<SavedFile>, key: String) {
+        val item = checkNotNull(find(id))
+        transaction {
+            files.forEach { file ->
+                db.insertOrThrow("files", null, ContentValues().apply {
+                    put("task", id)
+                    put("uri", file.uri)
+                    put("name", file.name)
+                    put("type", file.type)
+                })
+            }
+            if (key.isNotEmpty()) db.insertWithOnConflict("archive", null, ContentValues().apply {
+                put("destination", item.archiveScope)
+                put("item", key)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        replace(item.copy(count = item.count + files.size, cover = item.cover.ifEmpty { files.first().uri },
             bytes = 0, total = 0))
+    }
+
+    @Synchronized fun bookmark(url: String, label: String, options: Options) {
+        db.insertWithOnConflict("bookmarks", null, ContentValues().apply {
+            put("url", url)
+            put("label", label)
+            put("settings", options.json().toString())
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+        refreshBookmarks()
+    }
+
+    @Synchronized fun removeBookmark(id: Long) {
+        db.delete("bookmarks", "id=?", arrayOf(id.toString()))
+        refreshBookmarks()
+    }
+
+    private fun refreshBookmarks() {
+        savedLinks.value = db.rawQuery("SELECT id,url,label,settings FROM bookmarks ORDER BY id DESC", null)
+            .use { cursor -> buildList {
+                while (cursor.moveToNext()) add(Bookmark(cursor.getLong(0), cursor.getString(1),
+                    cursor.getString(2), Options.read(cursor.getString(3))))
+            } }
     }
 
     fun files(id: Long): List<SavedFile> = db.rawQuery(

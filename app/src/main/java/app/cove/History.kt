@@ -27,6 +27,12 @@ import kotlinx.coroutines.withContext
 
 private enum class Filter(val label: String) { ALL("All"), ACTIVE("Active"), FINISHED("Finished") }
 
+private fun Transfer.statusText(): String {
+    val status = if (phase == Phase.QUEUED && options.unmetered) "Queued for unmetered network" else phase.title
+    val previouslySaved = if (skipped > 0) " · $skipped skipped" else ""
+    return "$status · $fileCount$previouslySaved"
+}
+
 @Composable
 fun History(rows: List<Transfer>, back: () -> Unit, select: (Long) -> Unit) {
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
@@ -97,7 +103,7 @@ fun TransferRow(item: Transfer, click: () -> Unit) {
         Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
             Text(item.host, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
             val percent = item.fraction?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
-            Text("${item.phase.title} · ${item.fileCount}$percent", color = tint, fontSize = 14.sp)
+            Text(item.statusText() + percent, color = tint, fontSize = 14.sp)
             if (item.phase == Phase.RUNNING) {
                 Spacer(Modifier.height(6.dp))
                 Progress(item)
@@ -138,10 +144,12 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                 Text(item.url, Modifier.padding(vertical = 12.dp), color = colors.onSurfaceVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, softCorners).padding(16.dp)) {
-                    Text("${item.phase.title} · ${item.fileCount}", fontWeight = FontWeight.SemiBold)
+                    Text(item.statusText(), fontWeight = FontWeight.SemiBold)
                     Text(item.options.summary, fontSize = 14.sp)
                     Text(item.options.backend.title, fontSize = 14.sp)
-                    Text(item.directory.replaceFirst("Download/", "Downloads/"), fontSize = 14.sp)
+                    Text(folderLabel(item.options).let { label ->
+                        if (item.options.bySite) label.removeSuffix("/site") + "/" + item.host else label
+                    }, fontSize = 14.sp)
                     if (item.reason.isNotBlank()) Text(item.reason, Modifier.padding(top = 8.dp),
                         color = colors.error, style = MaterialTheme.typography.bodyMedium)
                     if (item.phase == Phase.RUNNING) {
@@ -175,7 +183,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("Remove from history?") },
-        text = { Text("Files already saved to Downloads will stay on your device.") },
+        text = { Text("Saved files will stay in their folders.") },
         dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
         confirmButton = { TextButton({ downloads.forget(item.id); close() }) { Text("Remove", color = colors.error) } })
 }
