@@ -5,6 +5,17 @@ import android.graphics.Canvas
 import android.content.Context
 import android.os.Looper
 import android.view.View
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import android.graphics.Paint
+import android.graphics.drawable.AdaptiveIconDrawable
 import java.io.File
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -44,9 +55,60 @@ class LayoutTest {
         }
     }
 
-    private fun render(w: Int, h: Int, name: String, verify: (Bitmap) -> Unit = {}) {
+    @Test fun queueActions() {
+        val rows = listOf(
+            Transfer(1, "https://gallery.example/album", Options(), phase = Phase.RUNNING,
+                count = 4, bytes = 68, total = 100),
+            Transfer(2, "https://video.example/clip", Options(backend = Backend.VIDEO), phase = Phase.QUEUED),
+            Transfer(3, "https://media.example/video.mp4", Options(), phase = Phase.FAILED),
+            Transfer(4, "https://images.example/archive", Options(cbz = true), phase = Phase.COMPLETE, count = 1),
+            Transfer(5, "https://gallery.example/collection", Options(), phase = Phase.CANCELLED)
+        )
+        render(392, 844, "queue", content = {
+            Box(Modifier.fillMaxSize().padding(horizontal = 22.dp)) { History(rows, {}, {}, {}, {}) }
+        })
+    }
+
+    @Test fun videoFormats() {
+        val formats = listOf(
+            PreviewFormat(StreamChoice("1080", StreamKind.VIDEO, "1920×1080"), "MP4", "H.264", "", 64_000_000, true, 60),
+            PreviewFormat(StreamChoice("720", StreamKind.MUXED, "1280×720"), "MP4", "H.264 / AAC", "", 39_000_000, false, 30),
+            PreviewFormat(StreamChoice("480", StreamKind.MUXED, "854×480"), "WebM", "VP9 / Opus", "", 24_000_000, true, 30),
+            PreviewFormat(StreamChoice("audio", StreamKind.AUDIO, "Audio · 128 kbps"), "M4A", "AAC", "en", 5_400_000, false, 0),
+        )
+        render(392, 844, "formats", content = { FormatChoices(formats, formats[1].choice, true) {} })
+    }
+
+    @Test fun themedLauncherIcon() {
+        val app = RuntimeEnvironment.getApplication()
+        val adaptive = app.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        val glyph = checkNotNull(adaptive.monochrome).mutate()
+        val size = 256
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(28, 70, 63) }
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        glyph.setBounds(0, 0, size, size)
+        glyph.setTint(android.graphics.Color.rgb(173, 240, 226))
+        glyph.draw(canvas)
+        writeScreenshot(bitmap, "themed-icon")
+        bitmap.recycle()
+    }
+
+    private fun render(w: Int, h: Int, name: String, content: (@Composable () -> Unit)? = null,
+        verify: (Bitmap) -> Unit = {}) {
         Robolectric.buildActivity(MainActivity::class.java).use { controller ->
             val activity = controller.setup().get()
+            if (content != null) activity.setContentView(ComposeView(activity).apply {
+                setContent {
+                    val theme = AppearanceSettings(Appearance.Light, false, false)
+                    MaterialTheme(colorScheme = appearanceColors(theme, false)) {
+                        Surface(Modifier.fillMaxSize(), color = colors.surface) {
+                            Box(Modifier.fillMaxSize().padding(top = 24.dp)) { content() }
+                        }
+                    }
+                }
+            })
             val root = activity.window.decorView
             val density = activity.resources.displayMetrics.density
             val width = (w * density).toInt()
@@ -60,11 +122,15 @@ class LayoutTest {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             root.draw(Canvas(bitmap))
             verify(bitmap)
-            val file = File("build/screenshots/$name.png")
-            file.parentFile?.mkdirs()
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            writeScreenshot(bitmap, name)
             bitmap.recycle()
             (activity.application as CoveApp).downloads.close()
         }
+    }
+
+    private fun writeScreenshot(bitmap: Bitmap, name: String) {
+        val file = File("build/screenshots/$name.png")
+        file.parentFile?.mkdirs()
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

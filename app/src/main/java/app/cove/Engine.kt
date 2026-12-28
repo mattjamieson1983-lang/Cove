@@ -23,14 +23,17 @@ class PreviewControl(private val job: Job) {
 }
 
 data class PreviewItem(val key: String, val title: String, val thumbnail: String, val detail: String)
+data class PreviewFormat(val choice: StreamChoice, val container: String, val codecs: String, val language: String,
+    val size: Long, val estimate: Boolean, val fps: Int)
 
 data class MediaPreview(val kind: String, val title: String, val thumbnail: String, val uploader: String,
     val duration: Long, val size: Long, val languages: List<String>, val entries: List<PreviewItem>,
-    val limited: Boolean, val error: String) {
+    val limited: Boolean, val error: String, val formats: List<PreviewFormat> = emptyList()) {
     companion object {
         fun parse(info: JSONObject): MediaPreview {
             val entries = info.optJSONArray("entries")
             val languages = info.optJSONArray("languages")
+            val formats = info.optJSONArray("formats")
             return MediaPreview(
                 info.optString("kind"), info.optString("title"), info.optString("thumbnail"),
                 info.optString("uploader"), info.optLong("duration"), info.optLong("size"),
@@ -39,7 +42,13 @@ data class MediaPreview(val kind: String, val title: String, val thumbnail: Stri
                     val entry = entries!!.getJSONObject(it)
                     PreviewItem(entry.getString("key"), entry.getString("title"),
                         entry.optString("thumbnail"), entry.optString("detail"))
-                }, info.optBoolean("limited"), info.optString("error")
+                }, info.optBoolean("limited"), info.optString("error"),
+                List(formats?.length() ?: 0) {
+                    val format = formats!!.getJSONObject(it)
+                    PreviewFormat(StreamChoice.read(format), format.optString("container"),
+                        format.optString("codecs"), format.optString("language"), format.optLong("size"),
+                        format.optBoolean("estimate"), format.optInt("fps"))
+                }
             )
         }
 
@@ -93,11 +102,11 @@ class Engine(private val context: Context) {
         }
     }
 
-    fun download(folder: File, item: Transfer, listener: TransferListener): String =
+    fun download(folder: File, partials: File, item: Transfer, limit: Int, listener: TransferListener): String =
         python.getModule("downloader").callAttr("download", directory(PythonEngine.GALLERY), folder.absolutePath,
-            item.url, item.options.media.name, item.options.limit, listener,
+            item.url, item.options.media.name, limit, listener,
             item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "",
-            item.options.json().toString()).toString()
+            item.options.json().toString(), partials.absolutePath).toString()
 
     suspend fun preview(url: String, options: Options): MediaPreview = withContext(Dispatchers.IO) {
         val control = PreviewControl(currentCoroutineContext().job)

@@ -1,23 +1,34 @@
-# Cove
-
-Cove is a native Android interface for [gallery-dl](https://codeberg.org/mikf/gallery-dl) and [yt-dlp](https://github.com/yt-dlp/yt-dlp). It takes design cues from [Seal](https://github.com/JunkFood02/Seal) and uses original artwork. The Kotlin and Jetpack Compose app embeds Python 3.12 through Chaquopy. Downloads run on the device.
-
-<p>
-  <img src="docs/screenshots/home.png" width="30%" alt="Cove home with the Clear recent downloads action">
-  <img src="docs/screenshots/dark.png" width="30%" alt="Cove in dark mode">
-  <img src="docs/screenshots/oled.png" width="30%" alt="Wallpaper colors with an OLED black background">
+<p align="center">
+  <img src="docs/branding/cove-banner.png" width="100%" alt="Cove">
 </p>
+
+Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dlp**, and bundled **FFmpeg**. Cove runs on your device and packages both engines in a single APK.
+
+**Android 10+ · ARM64 and x86-64**
+
+[GitHub releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
+  <img src="docs/screenshots/formats.png" width="31%" alt="Video formats showing resolution, codec, container, and size">
+  <img src="docs/screenshots/queue.png" width="31%" alt="Download queue with retry and clear cancelled actions">
+</p>
+
+## Download workflow
+
+| Feature | What it does |
+| --- | --- |
+| **Preview and choose** | Select gallery files or playlist entries. For individual videos, pick an available format by resolution, codec, container, language, and size. |
+| **Batch and archive** | Paste links, import a text list, or package a gallery as CBZ. Skip items Cove has already saved to the destination. |
+| **Recover transfers** | Retry failed jobs in place. Cove checks the server’s file validator before reusing partial bytes for eligible direct links. |
+| **Save on your terms** | Choose a folder, save links for later, or wait for an unmetered connection. Cove checks local space for downloads, merges, and file saving. |
+| **Keep engines current** | Update or roll back gallery-dl and yt-dlp in Settings. FFmpeg and ffprobe ship with Cove. |
 
 ## Install and use
 
-Use Android 10 or newer. Choose one installer from the release files.
+Choose the ARM64 installer for most phones or the universal APK for ARM64 and x86-64. The feature guide describes the current source on GitHub. See each release’s notes for its included features. [GitHub releases](https://github.com/mattjamieson1983-lang/Cove/releases)
 
-| File | Intended device |
-| --- | --- |
-| `Cove-1.2.1-arm64.apk` | Most recent Android phones and tablets |
-| `Cove-1.2.1.apk` | ARM64 and x86-64 devices, including emulators |
-
-Open the APK on the phone, or install it with `adb install -r Cove-1.2.1-arm64.apk`. The release APKs use the same development key as earlier Cove builds. Use your own persistent signing key for distribution. Changing the app signing key generally requires uninstalling the previous build and removes its private history and module.
+Open the APK on the phone, or use `adb install -r path/to/Cove.apk`. Cove’s published APKs share its development signing key. Use a persistent signing key for your own distribution.
 
 1. Share a link to Cove, paste one from the clipboard, or type it in the Media link field. Sharing fills the field for review.
 2. Choose a media type and engine in **Download options**. **Auto** starts with gallery-dl and uses yt-dlp if gallery-dl has no extractor for a compatible link. Choose **yt-dlp** directly for a video page or stream manifest. A blank maximum saves all matching files.
@@ -27,6 +38,7 @@ Open the APK on the phone, or install it with `adb install -r Cove-1.2.1-arm64.a
 ### Preview, batch, and save
 
 - **Preview** shows gallery or playlist items, along with thumbnails and video details when available. Select items individually or download the entire collection when it exceeds the 100-item preview. Use **Save for later** to store a link with its options and selection.
+- **Video format** in a yt-dlp preview lists individual video and audio formats that the source reports. Choose a stream or use **Automatic**. A video-only stream can be paired with available audio by bundled FFmpeg. Sizes refer to the listed stream and estimates are marked.
 - **Batch links** takes pasted URLs or a .txt file. Cove queues up to 200 distinct links with one set of options. Text files can be up to 256 KB.
 - **Choose folder** in Download options opens Android’s folder picker. Set a default folder or pick one for a preview or batch. Cove remembers access to the selected folder for queued items and saved links.
 - **Unmetered network only** lets Android run the download when an unmetered connection is available. Android can defer the job. Queued entries are kept across app restarts.
@@ -34,11 +46,25 @@ Open the APK on the phone, or install it with `adb install -r Cove-1.2.1-arm64.a
 
 **Skip already downloaded** remembers individual files successfully saved in the selected destination. Retrying a gallery skips saved items. **Download again** in a finished transfer overrides the archive for that transfer. You can also turn off skipping in Download options.
 
-**Clear recent downloads** removes finished entries from history. The duplicate archive, saved links, saved files, and active transfers stay available.
+### Recover downloads
+
+- **Retry failed** requeues failed entries with their options and saved items. Open a cancelled entry to retry it individually. Active work and failures appear first.
+- **Clear cancelled** removes cancelled entries and their partial files. **Clear recent downloads** removes all finished entries and associated partials from the home screen.
+- For eligible direct HTTP or HTTPS file links handled by gallery-dl, Cove keeps partial bytes in app cache. It resumes when the server confirms the same strong ETag, content length, and byte range. A changed response starts the transfer over.
+- Cove checks available space for working files and for Android storage volumes it can measure. Third-party storage providers manage their own quotas.
 
 When the link field is empty, **Download clipboard link** queues the first supported URL from the clipboard using your current options. The existing **Paste** button lets you review the link before starting. The shortcut is inspired by [Gabi’s clipboard action](https://github.com/Hotaro26/gabi#instant-clipboard-action).
 
+### Appearance
+
 In **Settings → Appearance**, turn on **Wallpaper colors** to use the Android 12+ dynamic palette. **OLED black** sets the app background to pure black whenever dark mode is active and can be combined with wallpaper colors.
+
+Cove’s outline launcher icon follows your wallpaper when **Themed icons** is enabled on a supported Android 13+ launcher. The line art draws inspiration from [Arcticons](https://github.com/Arcticons-Team/Arcticons).
+
+<p>
+  <img src="docs/screenshots/oled.png" width="31%" alt="Cove with the OLED black and wallpaper colors theme">
+  <img src="docs/screenshots/themed-icon.png" width="15%" alt="Example of Cove's wallpaper-tinted outline launcher icon">
+</p>
 
 ### Video streams
 
@@ -83,7 +109,7 @@ Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your release 
 
 ## Verification
 
-Robolectric tests cover the queue, history recovery and rendering at two phone sizes. Rendered PNG files are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
+Robolectric tests cover queue recovery, storage estimates, and rendering at two phone sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv .venv
@@ -92,7 +118,7 @@ python -m pip install gallery-dl==1.32.23 requests==2.32.5 packaging==25.0 'yt-d
 PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v
 ```
 
-The suite uses local HTTP fixtures for gallery-dl and yt-dlp. With host FFmpeg and ffprobe installed, it also verifies that Auto downloads a DASH manifest and merges its audio and video tracks. For an optional end-to-end PyPI upgrade, start with an earlier gallery-dl version in that virtual environment and enable the live test. This downloads and imports the current release in a temporary directory and checks rollback.
+The suite uses local HTTP fixtures for resume validation and both download engines. With host FFmpeg and ffprobe installed, it also verifies that Auto downloads a DASH manifest and merges its audio and video tracks. For an optional end-to-end PyPI upgrade, start with an earlier gallery-dl version in that virtual environment and enable the live test. This downloads and imports the current release in a temporary directory and checks rollback.
 
 ```sh
 python -m pip install gallery-dl==1.32.22
@@ -103,9 +129,12 @@ COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s t
 
 - `app/src/main/java/app/cove` contains the Compose screens, SQLite queue, foreground service, MediaStore publishing and Python bindings.
 - `app/src/main/python/downloader.py` runs media downloads with the selected engine and relays file and progress events to Kotlin.
+- `app/src/main/python/resume.py` validates direct HTTP transfers and records checkpoints for resuming them.
 - `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
 - `app/src/main/res/drawable` contains the original vector illustrations and icons.
 
 Cove is provided under GPL-2.0-only. See [LICENSE](LICENSE). gallery-dl is copyright Mike Fährmann and contributors under GPL-2.0-only. Its license is included in the app, and the unmodified Python sources are packaged in the APK under `assets/chaquopy/requirements-common.imy` (ZIP format). Other dependencies retain their respective licenses.
 
-FFmpeg and ffprobe are separate executables built from unmodified [FFmpeg 8.1.4 source](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) under LGPL-2.1-or-later. The build configuration is in [tools/build-ffmpeg.sh](tools/build-ffmpeg.sh). The LGPL text is included in the APK.
+FFmpeg and ffprobe are bundled executables built from unmodified FFmpeg 8.1.4 source under LGPL-2.1-or-later. The LGPL text is included in the APK. [FFmpeg source](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) · [Build configuration](tools/build-ffmpeg.sh)
+
+Cove uses Kotlin, Jetpack Compose, and Python 3.12 through Chaquopy. Interface and workflow references include [Seal](https://github.com/JunkFood02/Seal), [Gabi](https://github.com/Hotaro26/gabi), and [Sleeve](https://github.com/Burry071/sleeve).

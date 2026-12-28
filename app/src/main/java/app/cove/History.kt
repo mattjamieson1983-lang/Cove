@@ -25,7 +25,7 @@ import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Filter(val label: String) { ALL("All"), ACTIVE("Active"), FINISHED("Finished") }
+private enum class Filter(val label: String) { ALL("All"), ACTIVE("Active"), FAILED("Failed"), FINISHED("Finished") }
 
 private fun Transfer.statusText(): String {
     val status = if (phase == Phase.QUEUED && options.unmetered) "Queued for unmetered network" else phase.title
@@ -34,18 +34,44 @@ private fun Transfer.statusText(): String {
 }
 
 @Composable
-fun History(rows: List<Transfer>, back: () -> Unit, select: (Long) -> Unit) {
+fun History(rows: List<Transfer>, back: () -> Unit, select: (Long) -> Unit,
+    retryFailed: () -> Unit, clearCancelled: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
-    val visible = rows.filter { filter == Filter.ALL || it.phase.active == (filter == Filter.ACTIVE) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    val visible = rows.filter {
+        when (filter) {
+            Filter.ALL -> true
+            Filter.ACTIVE -> it.phase.active
+            Filter.FAILED -> it.phase == Phase.FAILED
+            Filter.FINISHED -> !it.phase.active
+        }
+    }.sortedWith(urgentFirst)
+    val failed = rows.count { it.phase == Phase.FAILED }
+    val cancelled = rows.count { it.phase == Phase.CANCELLED }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Downloads", back)
         Choices(Filter.entries, filter, { it.label }) { filter = it }
+        if (failed > 0 || cancelled > 0) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (failed > 0) FilledTonalButton(retryFailed) { Text("Retry failed ($failed)") }
+                if (cancelled > 0) TextButton({ confirmClear = true }) { Text("Clear cancelled ($cancelled)") }
+            }
+        }
         Spacer(Modifier.height(20.dp))
         LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
             if (visible.isEmpty()) item { EmptyHistory(if (filter == Filter.ALL) null else filter.label.lowercase()) }
             items(visible, key = { it.id }) { item -> TransferRow(item) { select(item.id) } }
         }
     }
+    if (confirmClear && cancelled > 0) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Clear cancelled downloads?") },
+        text = { Text("This removes cancelled entries and their partial downloads.") },
+        dismissButton = { TextButton({ confirmClear = false }) { Text("Keep") } },
+        confirmButton = {
+            TextButton({ confirmClear = false; clearCancelled() }) { Text("Clear cancelled", color = colors.error) }
+        }
+    )
 }
 
 @Composable

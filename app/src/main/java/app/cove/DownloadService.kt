@@ -33,10 +33,13 @@ class TransferListener(
         item.options.destination.takeIf { it.isNotEmpty() }?.let(Uri::parse)
     }
     private val documentDir by lazy { tree?.let(::documentDirectory) }
+    private val storage by lazy { TransferStorage(app, folder, item.options.destination) }
 
     fun cancelled() = !running() || app.downloads.find(item.id)?.phase != Phase.RUNNING
     fun progress(done: Long, total: Long) = app.downloads.progress(item.id, done, total)
     fun shouldSkip(key: String) = app.downloads.skip(item.id, key)
+    fun storageIssue(incoming: Long, published: Long, mergeExtra: Long) =
+        storage.issue(incoming, published, mergeExtra)
 
     fun save(paths: String, key: String) {
         val list = JSONArray(paths)
@@ -145,6 +148,7 @@ class TransferRunner(private val app: CoveApp) {
                         else -> Phase.COMPLETE
                     }
                     app.downloads.transition(item.id, phase, if (phase == Phase.FAILED) error else "")
+                    if (phase == Phase.COMPLETE) app.downloads.partialDirectory(item.id).deleteRecursively()
                 } catch (e: CancellationException) {
                     when {
                         app.downloads.find(item.id)?.phase == Phase.STOPPING ->
@@ -163,11 +167,14 @@ class TransferRunner(private val app: CoveApp) {
     }
 
     private fun perform(item: Transfer, running: () -> Boolean): String {
+        val limit = app.downloads.remainingLimit(item)
+        if (limit < 0) return ""
         val folder = File(app.cacheDir, "transfer")
         return try {
             folder.deleteRecursively()
             check(folder.mkdirs())
-            app.engine.download(folder, item, TransferListener(app, item, folder, running))
+            app.engine.download(folder, app.downloads.partialDirectory(item.id), item, limit,
+                TransferListener(app, item, folder, running))
         } catch (e: Exception) {
             if (e.message?.contains("Bundled engine restored") == true)
                 "The module failed to load. Bundled engine restored. Retry the download."
@@ -241,13 +248,23 @@ class DownloadService : Service() {
         fun enqueue(context: Context, urls: List<String>, options: Options) {
             if (urls.isEmpty()) return
             val store = (context.applicationContext as CoveApp).downloads
-            val items = store.addBatch(urls, options)
-            try {
-                if (options.unmetered) UnmeteredDownloads.schedule(context)
-                else context.startForegroundService(Intent(context, DownloadService::class.java))
-            } catch (_: Exception) {
-                items.forEach {
-                    store.transition(it.id, Phase.FAILED, "Android couldn’t start this download. Try again.")
+            start(context, store, store.addBatch(urls, options))
+        }
+
+        fun retry(context: Context, ids: Set<Long>? = null) {
+            val store = (context.applicationContext as CoveApp).downloads
+            start(context, store, store.retry(ids))
+        }
+
+        private fun start(context: Context, store: Downloads, items: List<Transfer>) {
+            items.groupBy { it.options.unmetered }.forEach { (unmetered, group) ->
+                try {
+                    if (unmetered) UnmeteredDownloads.schedule(context)
+                    else context.startForegroundService(Intent(context, DownloadService::class.java))
+                } catch (_: Exception) {
+                    group.forEach {
+                        store.transition(it.id, Phase.FAILED, "Android couldn’t start this download. Try again.")
+                    }
                 }
             }
         }

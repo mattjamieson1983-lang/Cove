@@ -286,7 +286,10 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
                 save(options.copy(media = media, limit = maximum.toIntOrNull() ?: 0, bySite = bySite,
                     backend = backend, destination = destination, quality = if (useVideo) quality else Quality.BEST,
                     subtitles = if (useVideo) codes.distinct().sorted().joinToString(",") else "",
-                    skipExisting = skipExisting, unmetered = unmetered, cbz = cbz))
+                    skipExisting = skipExisting, unmetered = unmetered, cbz = cbz,
+                    stream = options.stream.takeIf {
+                        useVideo && backend == options.backend && media == options.media && quality == options.quality
+                    }))
             }, valid && compatible && validLanguages)
             Spacer(Modifier.height(24.dp))
         }

@@ -26,6 +26,8 @@ class Listener:
         self.keys = set()
         self.skipped = []
         self.stop = False
+        self.storage_checks = []
+        self.storage_error = ""
 
     def progress(self, done, total):
         pass
@@ -44,6 +46,10 @@ class Listener:
 
     def cancelled(self):
         return self.stop
+
+    def storageIssue(self, staging, output, merge):
+        self.storage_checks.append((staging, output, merge))
+        return self.storage_error
 
 
 class LocalImage(BaseHTTPRequestHandler):
@@ -249,7 +255,7 @@ class EngineTests(unittest.TestCase):
                         "id": identifier, "title": "Clip " + identifier, "duration": 1,
                         "formats": [
                             {"url": base + "/sd.mp4", "format_id": "sd", "height": 360, "ext": "mp4",
-                             "vcodec": "h264", "acodec": "aac"},
+                             "vcodec": "h264", "acodec": "aac", "filesize": 18},
                             {"url": base + "/hd.mp4", "format_id": "hd", "height": 1440, "ext": "mp4",
                              "vcodec": "h264", "acodec": "aac"},
                             {"url": base + "/audio.m4a", "format_id": "audio", "ext": "m4a",
@@ -287,6 +293,17 @@ class EngineTests(unittest.TestCase):
                     self.assertEqual(2, len(self.listener.names))
                     self.assertEqual("", save("b", quality="AUDIO"))
                     self.assertEqual(b"synthetic audio", self.listener.saved[-1])
+                    video = json.loads(preview.inspect(str(self.root), root + "b", "VIDEO",
+                                                       "ALL", self.listener, ""))
+                    choices = {item["id"]: item for item in video["formats"]}
+                    self.assertEqual({"sd", "hd", "audio"}, choices.keys())
+                    self.assertEqual("AUDIO", choices["audio"]["kind"])
+                    self.assertEqual(18, choices["sd"]["size"])
+                    self.assertEqual("", save("b", quality="SD", stream={"id": "hd", "kind": "MUXED"}))
+                    self.assertEqual(b"synthetic HD video", self.listener.saved[-1])
+                    self.listener.storage_error = "Free up storage before downloading."
+                    self.assertEqual(self.listener.storage_error, save("a", quality="SD"))
+                    self.assertIn((18, 18, 0), self.listener.storage_checks)
             finally:
                 server.shutdown()
                 worker.join()

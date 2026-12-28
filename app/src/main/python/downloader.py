@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from zipfile import ZIP_STORED, ZipFile
 
 import engine
+import resume
 
 IMAGES = set("jpg jpeg jpe png webp gif avif heic heif bmp svg tif tiff jxl".split())
 VIDEOS = set("mp4 webm mov mkv avi m4v mpg mpeg ogv ts flv".split())
@@ -26,13 +27,14 @@ class _SaveError(BaseException):
 
 
 class _Output(logging.Handler):
-    def __init__(self, target, folder, limit, media, settings):
+    def __init__(self, target, folder, limit, media, settings, partials):
         super().__init__(logging.ERROR)
         self.target = target
         self.folder = Path(folder).resolve()
         self.limit = limit
         self.media = media
         self.settings = settings
+        self.partials = Path(partials) if partials else None
         self.selected = set(settings.get("selected", []))
         self.saved = 0
         self.skipped = 0
@@ -41,6 +43,8 @@ class _Output(logging.Handler):
         self.comic = None
         self.error = ""
         self.last = 0
+        self.storage_total = None
+        self.storage_at = 0
 
     def emit(self, record):
         self.report(record.getMessage())
@@ -55,12 +59,18 @@ class _Output(logging.Handler):
 
     def start(self, path):
         self.poll()
+        self.storage_total = None
+        self.storage_at = 0
         self.target.progress(0, 0)
 
     def progress(self, total, done, speed):
         now = time.monotonic()
         if now - self.last >= .25:
             self.poll()
+            total, done = _size(total), _size(done)
+            if total != self.storage_total or done >= self.storage_at + 32 * 1024 * 1024:
+                self.ensure_space(max(0, total - done), total)
+                self.storage_total, self.storage_at = total, done
             self.target.progress(int(done or 0), int(total or 0))
             self.last = now
 
@@ -83,6 +93,7 @@ class _Output(logging.Handler):
         return self.checked[key]
 
     def publish(self, paths, key):
+        self.ensure_space(0, sum(path.stat().st_size for path in paths))
         try:
             self.target.save(json.dumps([str(path) for path in paths]), key)
         except Exception as exc:
@@ -95,7 +106,7 @@ class _Output(logging.Handler):
         source = Path(path).resolve()
         if source.parent != self.folder or not source.is_file():
             raise _SaveError("Unexpected download output path.")
-        if not self.matches(source.suffix[1:]) and self.settings.get("quality") != "AUDIO":
+        if not self.matches(source.suffix[1:]) and not _audio_only(self.settings):
             source.unlink()
             return
         if self.comic is not None:
@@ -113,6 +124,24 @@ class _Output(logging.Handler):
         self.saved += 1
         if self.limit and self.saved >= self.limit:
             raise _Finished()
+
+    def ensure_space(self, incoming, published, merge_extra=0):
+        self.poll()
+        issue = self.target.storageIssue(_size(incoming), _size(published), _size(merge_extra))
+        if issue:
+            raise _SaveError(str(issue))
+
+def _size(value):
+    return int(value) if isinstance(value, (int, float)) and 0 < value <= resume.MAX_SIZE else 0
+
+
+def _audio_only(settings):
+    stream = settings.get("stream")
+    return stream.get("kind") == "AUDIO" if stream else settings.get("quality") == "AUDIO"
+
+
+def _format_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,112}", value)
 
 
 def _stable_key(prefix, *parts):
@@ -138,9 +167,12 @@ def _video_selection(info):
 
 
 def _video_key(info, settings):
-    return _stable_key("y", info.get("extractor_key") or info.get("extractor"),
-                       str(info.get("id") or info.get("webpage_url") or ""),
-                       settings.get("quality", "BEST"), settings.get("subtitles", ""))
+    fields = [info.get("extractor_key") or info.get("extractor"),
+              str(info.get("id") or info.get("webpage_url") or ""),
+              settings.get("quality", "BEST"), settings.get("subtitles", "")]
+    if stream := settings.get("stream"):
+        fields.extend((stream.get("id"), stream.get("kind")))
+    return _stable_key("y", *fields)
 
 
 def _yt_options(ffmpeg, settings=None):
@@ -153,6 +185,14 @@ def _yt_options(ffmpeg, settings=None):
     elif height:
         cap = f"[height<=?{height}]"
         selector = f"bestvideo{cap}+bestaudio/best{cap}" if ffmpeg else f"best{cap}"
+    stream = settings.get("stream")
+    if stream:
+        identifier = stream.get("id")
+        if not _format_id(identifier):
+            raise _SaveError("Choose a format again in Preview.")
+        selector = f'best*[format_id="{identifier}"]'
+        if stream.get("kind") == "VIDEO" and ffmpeg:
+            selector = f"{selector}+bestaudio/{selector}"
     options = {
         "quiet": True,
         "noprogress": True,
@@ -215,7 +255,7 @@ def _video_download(url, out, ffmpeg):
     class Publish(PostProcessor):
         def run(self, info):
             path = Path(info["filepath"])
-            if out.settings.get("quality") == "AUDIO" and info.get("vcodec") != "none":
+            if _audio_only(out.settings) and info.get("vcodec") != "none":
                 out.poll()
                 # Use a container the bundled FFmpeg can mux without an encoder.
                 audio = path.with_name(f"{path.stem}.audio.mka")
@@ -229,6 +269,14 @@ def _video_download(url, out, ffmpeg):
             subtitles = [sub["filepath"] for sub in (info.get("requested_subtitles") or {}).values()
                          if sub.get("filepath")]
             out.success(path, _video_key(info, out.settings), subtitles)
+            return [], info
+
+    class Preflight(PostProcessor):
+        def run(self, info):
+            streams = info.get("requested_formats") or [info]
+            size = sum(_size(item.get("filesize") or item.get("filesize_approx")) for item in streams)
+            extra = size if len(streams) > 1 or (_audio_only(out.settings) and info.get("vcodec") != "none") else 0
+            out.ensure_space(size, size, extra)
             return [], info
 
     languages = out.settings.get("subtitles", "").split(",")
@@ -247,10 +295,13 @@ def _video_download(url, out, ffmpeg):
         "subtitlesformat": "vtt/srt/best",
     })
     with YoutubeDL(options) as ydl:
+        ydl.add_post_processor(Preflight(ydl), "before_dl")
         ydl.add_post_processor(Publish(ydl), "after_move")
         try:
             ydl.extract_info(url, download=True)
         except DownloadError as exc:
+            if out.settings.get("stream") and "format is not available" in str(exc).lower():
+                return "This format is no longer available. Open Preview to choose another."
             if not out.error:
                 out.report(str(exc))
             return out.error
@@ -267,12 +318,12 @@ def _http_url(url):
         return False
 
 
-def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="", settings="{}"):
+def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="", settings="{}", partials=""):
     if not _http_url(url):
         return "Enter a valid HTTP or HTTPS gallery link."
     settings = json.loads(settings)
     comic = bool(settings.get("cbz"))
-    out = _Output(target, folder, limit, "IMAGES" if comic else media, settings)
+    out = _Output(target, folder, limit, "IMAGES" if comic else media, settings, partials)
     gallery_dir = Path(modules)
     video_dir = gallery_dir.with_name(engine.VIDEO)
     try:
@@ -358,12 +409,34 @@ def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
                     return
                 if out.comic is None and out.already_saved(key):
                     return
+                if size := _size(data.get("filesize")):
+                    out.ensure_space(size, size)
                 out.key = key
                 super().handle_url(link, data)
 
             def handle_queue(self, link, data):
                 out.poll()
                 super().handle_queue(link, data)
+
+            def download(self, link):
+                if (out.partials is None or out.comic is not None or
+                        self.extractor.category != "directlink" or not _http_url(link)):
+                    return super().download(link)
+                self.pathfmt.fix_extension()
+                path = Path(self.pathfmt.realpath).resolve()
+                if path.parent != out.folder:
+                    return super().download(link)
+                from requests.exceptions import RequestException
+                try:
+                    out.start(path)
+                    if resume.download(self.extractor.session, link,
+                            self.pathfmt.kwdict.get("_http_headers") or {}, out.partials, path, out):
+                        return True
+                except (OSError, RequestException) as exc:
+                    if isinstance(exc, OSError) and exc.errno == 28:
+                        raise _SaveError("Temporary storage is full. Free up space and retry.") from exc
+                    raise _SaveError("Direct download interrupted. Retry to continue.") from exc
+                return super().download(link)
 
         log = logging.getLogger()
         log.addHandler(out)

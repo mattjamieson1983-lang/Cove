@@ -127,6 +127,46 @@ class DownloadsTest {
         assertTrue(job.isPersisted)
     }
 
+    @Test fun retryPreservesPartialFilesAndSkipsAlreadyPublishedItems() {
+        val app = RuntimeEnvironment.getApplication()
+        val transferId = Downloads(app).use { store ->
+            val failed = store.add("https://example.org/gallery", Options(limit = 2, skipExisting = false))
+            store.transition(failed.id, Phase.RUNNING)
+            store.saved(failed.id, listOf(SavedFile("content://image", "page.png", "image/png")), "page-one")
+            store.partialDirectory(failed.id).apply { mkdirs() }.resolve("file.part").writeText("validated bytes")
+            store.transition(failed.id, Phase.FAILED)
+            val cancelled = store.add("https://example.org/cancelled", Options())
+            store.cancel(cancelled.id)
+            store.partialDirectory(cancelled.id).apply { mkdirs() }.resolve("file.part").writeText("stale bytes")
+
+            assertEquals(listOf(failed.id), store.retry(null).map { it.id })
+            assertEquals(Phase.CANCELLED, store.find(cancelled.id)?.phase)
+            store.clearFinished(cancelledOnly = true)
+            assertFalse(store.partialDirectory(cancelled.id).exists())
+            assertEquals(1, store.remainingLimit(failed))
+            assertTrue(store.skip(failed.id, "page-one"))
+            assertEquals("validated bytes", store.partialDirectory(failed.id).resolve("file.part").readText())
+            store.transition(failed.id, Phase.FAILED)
+            failed.id
+        }
+        Downloads(app).use { store ->
+            val retried = store.retry(setOf(transferId)).single()
+            assertEquals(1, store.remainingLimit(retried))
+            assertEquals("page.png", store.files(transferId).single().name)
+            assertEquals("validated bytes", store.partialDirectory(transferId).resolve("file.part").readText())
+        }
+    }
+
+    @Test fun sharedStorageNeedsRoomForWorkingAndOutputFiles() {
+        val mb = 1024L * 1024
+        val shared = storageShortage(120 * mb, 120 * mb, true, 60 * mb, 55 * mb, 70 * mb)
+        assertEquals(StorageLocation.SHARED, shared?.location)
+        assertEquals(146 * mb, shared?.required)
+        val destination = storageShortage(160 * mb, 60 * mb, false, 60 * mb, 55 * mb, 70 * mb)
+        assertEquals(StorageLocation.DESTINATION, destination?.location)
+        assertNull(storageShortage(160 * mb, null, false, 60 * mb, 55 * mb, 70 * mb))
+    }
+
     @Test fun clearingHistoryKeepsActiveTransfersAndSavedFiles() {
         val app = RuntimeEnvironment.getApplication()
         val saved = File(app.cacheDir, "sample.png").apply { writeText("saved media") }

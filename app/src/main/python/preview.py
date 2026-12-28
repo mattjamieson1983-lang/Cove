@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 import engine
 from downloader import (
-    IMAGES, VIDEOS, _Finished, _gallery_config, _gallery_key, _http_url, _video_selection, _yt_options,
+    IMAGES, VIDEOS, _Finished, _format_id, _gallery_config, _gallery_key, _http_url, _size,
+    _video_selection, _yt_options,
 )
 
 PAGE_SIZE = 100
@@ -21,6 +22,33 @@ def _thumbnail(value):
 
 def _label(value, fallback=""):
     return str(value or fallback)[:240]
+
+def _formats(info):
+    formats = {}
+    for item in reversed(info.get("formats") or [info]):
+        identifier = item.get("format_id")
+        if not _format_id(identifier) or item.get("has_drm") or item.get("ext") == "mhtml":
+            continue
+        video, audio = item.get("vcodec"), item.get("acodec")
+        if video == "none" and audio == "none":
+            continue
+        kind = "AUDIO" if video == "none" else "VIDEO" if audio == "none" else "MUXED"
+        quality = (item.get("resolution") or item.get("format_note")
+                   or (f"{item['height']}p" if item.get("height") else "Video"))
+        if kind == "AUDIO":
+            bitrate = _size(item.get("abr") or item.get("tbr"))
+            quality = f"Audio · {bitrate} kbps" if bitrate else "Audio"
+        formats.setdefault(identifier, {
+            "id": identifier, "kind": kind, "label": _label(quality),
+            "container": _label(item.get("ext")).upper(),
+            "codecs": " / ".join(_label(codec) for codec in (video, audio) if codec and codec != "none"),
+            "language": _label(item.get("language")),
+            "size": _size(item.get("filesize") or item.get("filesize_approx")),
+            "estimate": not bool(item.get("filesize")), "fps": _size(item.get("fps")),
+        })
+        if len(formats) == PAGE_SIZE:
+            break
+    return list(formats.values())
 
 
 def _gallery(pkg, url, media, control, ffmpeg):
@@ -39,6 +67,8 @@ def _gallery(pkg, url, media, control, ffmpeg):
             if (media == "IMAGES" and (link.startswith("ytdl:") or ext and ext not in IMAGES)
                     or media == "VIDEOS" and ext and ext not in VIDEOS):
                 return
+            if self.extractor.category == "directlink" and ext in VIDEOS:
+                state["direct_video"] = True
             key = _gallery_key(pkg, self.extractor, link, data)
             if key in seen:
                 return
@@ -90,10 +120,11 @@ def _video(url, control, ffmpeg, settings):
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import DownloadError
 
-    options = _yt_options(ffmpeg, settings)
+    options = _yt_options(ffmpeg, {**settings, "stream": None})
     options.update({
         "logger": _PreviewLogger(control),
         "extract_flat": "in_playlist", "lazy_playlist": True, "playlistend": PAGE_SIZE + 1,
+        "ignore_no_formats_error": True,
     })
     with YoutubeDL(options) as ydl:
         try:
@@ -122,6 +153,7 @@ def _video(url, control, ffmpeg, settings):
                 state["entries"] = list(items.values())
                 state["limited"] = len(available) > PAGE_SIZE
             else:
+                state["formats"] = _formats(info)
                 streams = info.get("requested_formats") or [info]
                 sizes = [stream.get("filesize") or stream.get("filesize_approx") for stream in streams]
                 if all(sizes):
@@ -138,14 +170,17 @@ def inspect(modules, url, backend, media, control, ffmpeg, settings="{}"):
         try:
             if control.cancelled():
                 return "{}"
+            gallery = None
             if backend != "VIDEO":
                 gallery = _gallery(engine.current(Path(modules)), url, media, control, ffmpeg)
-                if gallery is not None:
+                inspect_direct_video = backend == "AUTO" and gallery and gallery.get("direct_video")
+                if gallery is not None and not inspect_direct_video:
                     return json.dumps(gallery)
                 if backend == "GALLERY" or media == "IMAGES":
                     return json.dumps({"error": "No gallery-dl extractor matched this link."})
             engine.current(Path(modules).with_name(engine.VIDEO), engine.VIDEO)
-            return json.dumps(_video(url, control, ffmpeg, json.loads(settings)))
+            video = _video(url, control, ffmpeg, json.loads(settings))
+            return json.dumps(gallery if backend == "AUTO" and gallery and video.get("error") else video)
         except _Finished:
             return "{}"
         except Exception:

@@ -121,7 +121,7 @@ data class AppearanceSettings(
 )
 
 @Composable
-private fun appearanceColors(settings: AppearanceSettings, isDark: Boolean): ColorScheme {
+internal fun appearanceColors(settings: AppearanceSettings, isDark: Boolean): ColorScheme {
     val context = LocalContext.current
     val scheme = if (settings.wallpaperColors && Build.VERSION.SDK_INT >= 31) {
         if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -198,6 +198,16 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         val clip = context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
         extractLink(clip?.getItemAt(0)?.text?.toString().orEmpty())
     }
+    val clearHistory = { cancelledOnly: Boolean ->
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { app.downloads.clearFinished(cancelledOnly) }
+            } catch (_: android.database.sqlite.SQLiteException) {
+                context.message("Couldn’t clear download history. Try again.")
+            }
+        }
+        Unit
+    }
 
     LaunchedEffect(shared) {
         if (shared != null) {
@@ -237,17 +247,10 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                             settings = { page = Page.SETTINGS },
                             history = { page = Page.HISTORY },
                             select = { selection = it },
-                            clearRecent = {
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { app.downloads.clearFinished() }
-                                    } catch (_: android.database.sqlite.SQLiteException) {
-                                        context.message("Couldn’t clear download history. Try again.")
-                                    }
-                                }
-                            },
+                            clearRecent = { clearHistory(false) },
                             download = { currentUrl()?.let(startDownload) })
-                        Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it })
+                        Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it },
+                            retryFailed = { DownloadService.retry(context) }, clearCancelled = { clearHistory(true) })
                         Page.SETTINGS -> Settings(app.engine, options, theme, {
                             theme = it
                             prefs.edit().putString("theme", it.mode.name)
@@ -286,8 +289,8 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         }
         rows.firstOrNull { it.id == selection }?.let { item ->
             Details(item, app.downloads, { selection = null }) {
-                val settings = if (item.phase == Phase.COMPLETE) item.options.copy(skipExisting = false) else item.options
-                enqueue(listOf(item.url), settings)
+                if (item.phase == Phase.COMPLETE) enqueue(listOf(item.url), item.options.copy(skipExisting = false))
+                else DownloadService.retry(context, setOf(item.id))
                 selection = null
             }
         }
@@ -384,7 +387,7 @@ private fun Home(
             Spacer(Modifier.height(8.dp))
             if (rows.isEmpty()) EmptyHistory()
         }
-        val recent = rows.sortedByDescending { it.phase == Phase.RUNNING }.take(3)
+        val recent = rows.sortedWith(urgentFirst).take(3)
         items(recent.size, key = { recent[it].id }) { index ->
             TransferRow(recent[index]) { select(recent[index].id) }
         }
@@ -393,7 +396,7 @@ private fun Home(
         AlertDialog(
             onDismissRequest = { showClearHistory = false },
             title = { Text("Clear download history?") },
-            text = { Text("Remove completed, failed, and cancelled entries from history. Saved files stay in their folders, and active downloads continue.") },
+            text = { Text("Remove finished entries and their partial downloads. Saved media stays in its folders.") },
             dismissButton = { TextButton({ showClearHistory = false }) { Text("Cancel") } },
             confirmButton = {
                 TextButton({

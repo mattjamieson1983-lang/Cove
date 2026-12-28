@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
@@ -44,6 +45,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     var encoded by rememberSaveable(url) { mutableStateOf(defaults.json().toString()) }
     val options = remember(encoded) { Options.read(encoded) }
     var configure by rememberSaveable { mutableStateOf(false) }
+    var chooseFormat by rememberSaveable { mutableStateOf(false) }
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val media = if (options.cbz) Media.IMAGES else options.media
     var selected by rememberSaveable(url, options.backend, media) { mutableStateOf<ArrayList<String>?>(null) }
@@ -59,6 +61,19 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
         OptionsSheet(options, { configure = false }, perDownload = true, languages = info?.languages.orEmpty()) {
             encoded = it.json().toString()
             configure = false
+        }
+        return
+    }
+    if (chooseFormat && info?.formats?.isNotEmpty() == true) {
+        ModalBottomSheet(onDismissRequest = { chooseFormat = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = colors.surface) {
+            FormatChoices(info.formats, options.stream, engine.hasFfmpeg) { choice ->
+                val next = if (choice == null) options.copy(stream = null) else
+                    options.copy(stream = choice, backend = Backend.VIDEO, quality = Quality.BEST)
+                encoded = next.json().toString()
+                chooseFormat = false
+            }
         }
         return
     }
@@ -95,6 +110,10 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                         }
                     }
                     OptionRow(Icons.Rounded.Tune, "Download options", options.summary) { configure = true }
+                    if (info?.formats?.isNotEmpty() == true) {
+                        OptionRow(Icons.Outlined.VideoLibrary, "Video format",
+                            options.stream?.label ?: "Automatic · ${options.quality.title}") { chooseFormat = true }
+                    }
                     if (entries.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${checked.size} of ${entries.size} selected", Modifier.weight(1f),
@@ -135,6 +154,75 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                 TextButton({ save(info?.title.orEmpty(), selection) }, Modifier.fillMaxWidth(), enabled = ready) {
                     Text("Save for later")
                 }
+            }
+        }
+    }
+}
+
+private enum class FormatFilter(val title: String) { ALL("All"), VIDEO("Video"), AUDIO("Audio") }
+
+@Composable
+internal fun FormatChoices(formats: List<PreviewFormat>, selected: StreamChoice?, ffmpeg: Boolean,
+    choose: (StreamChoice?) -> Unit) {
+    val context = LocalContext.current
+    var filter by rememberSaveable { mutableStateOf(FormatFilter.ALL) }
+    val visible = formats.filter {
+        when (filter) {
+            FormatFilter.ALL -> true
+            FormatFilter.VIDEO -> it.choice.kind != StreamKind.AUDIO
+            FormatFilter.AUDIO -> it.choice.kind == StreamKind.AUDIO
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+        SectionTitle("Video formats")
+        Spacer(Modifier.height(12.dp))
+        Choices(FormatFilter.entries, filter, { it.title }) { filter = it }
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                FormatRow("Automatic", "Use your download options", "", selected == null) { choose(null) }
+            }
+            if (visible.isEmpty()) item {
+                Text("No ${filter.title.lowercase()} streams available.", color = colors.onSurfaceVariant)
+            }
+            items(visible, key = { it.choice.id }) { format ->
+                val choice = format.choice
+                val kind = when (choice.kind) {
+                    StreamKind.MUXED -> "Video and audio"
+                    StreamKind.VIDEO -> if (ffmpeg) "Adds best available audio" else "Video only"
+                    StreamKind.AUDIO -> "Audio only"
+                }
+                val detail = listOf(format.container, format.codecs, format.language,
+                    format.fps.takeIf { it > 0 }?.let { "$it fps" }.orEmpty(), kind)
+                    .filter(String::isNotBlank).joinToString(" · ")
+                val size = format.size.takeIf { it > 0 }?.let {
+                    (if (format.estimate) "≈ " else "") + Formatter.formatShortFileSize(context, it)
+                }.orEmpty()
+                FormatRow(choice.label, detail, size, selected?.id == choice.id) {
+                    val label = listOf(choice.label, format.container).filter(String::isNotBlank).joinToString(" · ")
+                    choose(choice.copy(label = label))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FormatRow(title: String, detail: String, size: String, selected: Boolean, click: () -> Unit) {
+    Surface(selected = selected, onClick = click, modifier = Modifier.fillMaxWidth(), shape = softCorners,
+        color = if (selected) colors.primaryContainer else colors.surfaceContainerLow) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected, null)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, color = colors.onSurfaceVariant, fontSize = 13.sp)
+            }
+            if (size.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Text(size, color = colors.onSurfaceVariant, fontSize = 13.sp)
             }
         }
     }
