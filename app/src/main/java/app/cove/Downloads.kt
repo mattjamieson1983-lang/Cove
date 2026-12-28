@@ -40,7 +40,7 @@ data class Options(
     val quality: Quality = Quality.BEST, val subtitles: String = "",
     val skipExisting: Boolean = true, val unmetered: Boolean = false,
     val cbz: Boolean = false, val selected: Set<String> = emptySet(),
-    val stream: StreamChoice? = null
+    val stream: StreamChoice? = null, val aria2: Boolean = false
 ) {
     val summary get() = (stream?.label ?: if (cbz) "Comic archive" else if (backend == Backend.VIDEO) quality.title else media.title) +
         "  ·  " + when {
@@ -48,13 +48,14 @@ data class Options(
         limit == 0 -> "No limit"
         limit == 1 -> "1 file"
         else -> "$limit files max"
-    }
+    } + if (aria2) "  ·  aria2" else ""
 
     fun json() = JSONObject()
         .put("media", media.name).put("limit", limit).put("bySite", bySite).put("backend", backend.name)
         .put("destination", destination).put("quality", quality.name).put("subtitles", subtitles)
         .put("skipExisting", skipExisting).put("unmetered", unmetered)
         .put("cbz", cbz).put("selected", JSONArray(selected.toList())).put("stream", stream?.json())
+        .put("aria2", aria2)
 
     companion object {
         fun read(encoded: String): Options {
@@ -69,7 +70,8 @@ data class Options(
                 if (selected == null) emptySet() else (0 until selected.length()).mapTo(linkedSetOf()) {
                     selected.getString(it)
                 },
-                data.optJSONObject("stream")?.let(StreamChoice::read)
+                data.optJSONObject("stream")?.let(StreamChoice::read),
+                data.optBoolean("aria2")
             )
         }
     }

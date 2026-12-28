@@ -47,6 +47,8 @@ fun Settings(
         OptionRow(Icons.Outlined.VideoLibrary, "FFmpeg " + BuildConfig.FFMPEG_VERSION,
             if (engine.hasFfmpeg) "Bundled · Updates with Cove" else "Single-stream downloads",
             { context.view("https://github.com/mattjamieson1983-lang/Cove/releases") })
+        if (engine.hasAria2) OptionRow(Icons.Outlined.Speed, "aria2 1.37.0",
+            "Parallel downloads · Configure in Download options", configure)
         Spacer(Modifier.height(26.dp))
         SectionTitle("Appearance")
         Spacer(Modifier.height(12.dp))
@@ -88,6 +90,12 @@ fun Settings(
                         TextButton({ context.view("https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz") }) {
                             Text("FFmpeg 8.1.4 source")
                         }
+                    }
+                    if (engine.hasAria2) {
+                        Text("aria2 © Tatsuhiro Tsujikawa and contributors. Distributed under GPL version 2 or later.")
+                        TextButton({
+                            context.view("https://github.com/mattjamieson1983-lang/Cove/blob/main/docs/aria2.md")
+                        }) { Text("aria2 and dependency sources") }
                     }
                     Text(license, fontSize = 12.sp, lineHeight = 17.sp)
                 }
@@ -181,7 +189,7 @@ fun <T> Choices(items: List<T>, current: T, title: (T) -> String, select: (T) ->
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = false,
-    languages: List<String> = emptyList(), save: (Options) -> Unit) {
+    languages: List<String> = emptyList(), aria2Available: Boolean = false, save: (Options) -> Unit) {
     val context = LocalContext.current
     var media by rememberSaveable { mutableStateOf(options.media) }
     var backend by rememberSaveable { mutableStateOf(options.backend) }
@@ -193,6 +201,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
     var skipExisting by rememberSaveable { mutableStateOf(options.skipExisting) }
     var unmetered by rememberSaveable { mutableStateOf(options.unmetered) }
     var cbz by rememberSaveable { mutableStateOf(options.cbz) }
+    var aria2 by rememberSaveable { mutableStateOf(options.aria2) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -253,6 +262,8 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
                             else -> "Optional. Saved alongside the video when available."
                         })
                     })
+                if (aria2Available) AppearanceSwitch("Use aria2",
+                    "Use up to four connections for direct yt-dlp files", aria2) { aria2 = it }
             }
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(maximum, { value -> maximum = value.filter { it in '0'..'9' }.take(6) },
@@ -287,6 +298,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
                     backend = backend, destination = destination, quality = if (useVideo) quality else Quality.BEST,
                     subtitles = if (useVideo) codes.distinct().sorted().joinToString(",") else "",
                     skipExisting = skipExisting, unmetered = unmetered, cbz = cbz,
+                    aria2 = aria2 && useVideo && aria2Available,
                     stream = options.stream.takeIf {
                         useVideo && backend == options.backend && media == options.media && quality == options.quality
                     }))

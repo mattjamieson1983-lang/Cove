@@ -76,7 +76,7 @@ class DownloadsTest {
         val app = RuntimeEnvironment.getApplication()
         val urls = extractLinks("one https://example.org/a\nhttps://example.org/b https://example.org/a")
             .distinct().toList()
-        val options = Options(backend = Backend.VIDEO, quality = Quality.HD, subtitles = "en,fr",
+        val options = Options(backend = Backend.VIDEO, quality = Quality.HD, subtitles = "en,fr", aria2 = true,
             destination = "content://test/tree/primary%3Acove", unmetered = true, selected = setOf("vid"))
         Downloads(app).use { store ->
             val tasks = store.addBatch(urls, options)

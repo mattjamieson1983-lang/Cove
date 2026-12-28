@@ -58,7 +58,8 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     val checked = selected?.toSet() ?: entries.mapTo(linkedSetOf()) { it.key }
     val selection = options.copy(selected = checked)
     if (configure) {
-        OptionsSheet(options, { configure = false }, perDownload = true, languages = info?.languages.orEmpty()) {
+        OptionsSheet(options, { configure = false }, perDownload = true, languages = info?.languages.orEmpty(),
+            aria2Available = engine.hasAria2) {
             encoded = it.json().toString()
             configure = false
         }
@@ -239,7 +240,7 @@ private fun PreviewThumbnail(thumbnail: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BatchSheet(defaults: Options, close: () -> Unit, download: (List<String>, Options) -> Unit) {
+fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean, download: (List<String>, Options) -> Unit) {
     var text by remember { mutableStateOf("") }
     var encoded by rememberSaveable { mutableStateOf(defaults.json().toString()) }
     val options = remember(encoded) { Options.read(encoded) }
@@ -268,7 +269,7 @@ fun BatchSheet(defaults: Options, close: () -> Unit, download: (List<String>, Op
     }
 
     if (configure) {
-        OptionsSheet(options, { configure = false }, perDownload = true) {
+        OptionsSheet(options, { configure = false }, perDownload = true, aria2Available = aria2Available) {
             encoded = it.json().toString()
             configure = false
         }

@@ -11,6 +11,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 import engine
 import resume
+import aria2_bridge
 
 IMAGES = set("jpg jpeg jpe png webp gif avif heic heif bmp svg tif tiff jxl".split())
 VIDEOS = set("mp4 webm mov mkv avi m4v mpg mpeg ogv ts flv".split())
@@ -27,7 +28,7 @@ class _SaveError(BaseException):
 
 
 class _Output(logging.Handler):
-    def __init__(self, target, folder, limit, media, settings, partials):
+    def __init__(self, target, folder, limit, media, settings, partials, aria2, aria2_cache):
         super().__init__(logging.ERROR)
         self.target = target
         self.folder = Path(folder).resolve()
@@ -35,6 +36,8 @@ class _Output(logging.Handler):
         self.media = media
         self.settings = settings
         self.partials = Path(partials) if partials else None
+        self.aria2 = aria2
+        self.aria2_cache = aria2_cache
         self.selected = set(settings.get("selected", []))
         self.saved = 0
         self.skipped = 0
@@ -295,6 +298,8 @@ def _video_download(url, out, ffmpeg):
         "subtitlesformat": "vtt/srt/best",
     })
     with YoutubeDL(options) as ydl:
+        if out.settings.get("aria2") and (libraries := aria2_bridge.prepare(out.aria2, out.aria2_cache)):
+            aria2_bridge.attach(ydl, out, out.aria2, libraries)
         ydl.add_post_processor(Preflight(ydl), "before_dl")
         ydl.add_post_processor(Publish(ydl), "after_move")
         try:
@@ -318,12 +323,13 @@ def _http_url(url):
         return False
 
 
-def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="", settings="{}", partials=""):
+def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="",
+             settings="{}", partials="", aria2="", aria2_cache=""):
     if not _http_url(url):
         return "Enter a valid HTTP or HTTPS gallery link."
     settings = json.loads(settings)
     comic = bool(settings.get("cbz"))
-    out = _Output(target, folder, limit, "IMAGES" if comic else media, settings, partials)
+    out = _Output(target, folder, limit, "IMAGES" if comic else media, settings, partials, aria2, aria2_cache)
     gallery_dir = Path(modules)
     video_dir = gallery_dir.with_name(engine.VIDEO)
     try:

@@ -265,12 +265,12 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                 }
             }
         }
-        if (showOptions) OptionsSheet(options, { showOptions = false }) {
+        if (showOptions) OptionsSheet(options, { showOptions = false }, aria2Available = app.engine.hasAria2) {
             options = it
             prefs.edit().putString("defaults", it.json().toString()).apply()
             showOptions = false
         }
-        if (showBatch) BatchSheet(options, { showBatch = false }) { urls, settings ->
+        if (showBatch) BatchSheet(options, { showBatch = false }, app.engine.hasAria2) { urls, settings ->
             enqueue(urls, settings)
             showBatch = false
             page = Page.HISTORY

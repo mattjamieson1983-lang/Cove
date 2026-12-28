@@ -60,7 +60,9 @@ class Engine(private val context: Context) {
     private val nativeLibraries = File(context.applicationInfo.nativeLibraryDir)
     private val ffmpeg = File(nativeLibraries, "libffmpeg.so")
     private val ffprobe = File(nativeLibraries, "libffprobe.so")
+    private val aria2 = File(nativeLibraries, "libaria2c.so")
     val hasFfmpeg get() = ffmpeg.canExecute() && ffprobe.canExecute()
+    val hasAria2 get() = aria2.canExecute() && File(nativeLibraries, "libcove_aria2_deps.so").isFile
     private fun directory(engine: PythonEngine) = File(context.noBackupFilesDir, engine.project).absolutePath
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val python by lazy {
@@ -106,7 +108,9 @@ class Engine(private val context: Context) {
         python.getModule("downloader").callAttr("download", directory(PythonEngine.GALLERY), folder.absolutePath,
             item.url, item.options.media.name, limit, listener,
             item.options.backend.name, if (hasFfmpeg) ffmpeg.absolutePath else "",
-            item.options.json().toString(), partials.absolutePath).toString()
+            item.options.json().toString(), partials.absolutePath,
+            if (item.options.aria2 && hasAria2) aria2.absolutePath else "",
+            File(context.noBackupFilesDir, "aria2").absolutePath).toString()
 
     suspend fun preview(url: String, options: Options): MediaPreview = withContext(Dispatchers.IO) {
         val control = PreviewControl(currentCoroutineContext().job)

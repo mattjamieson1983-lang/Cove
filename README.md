@@ -22,7 +22,7 @@ Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dl
 | **Batch and archive** | Paste links, import a text list, or package a gallery as CBZ. Skip items Cove has already saved to the destination. |
 | **Recover transfers** | Retry failed jobs in place. Cove checks the server’s file validator before reusing partial bytes for eligible direct links. |
 | **Save on your terms** | Choose a folder, save links for later, or wait for an unmetered connection. Cove checks local space for downloads, merges, and file saving. |
-| **Keep engines current** | Update or roll back gallery-dl and yt-dlp in Settings. FFmpeg and ffprobe ship with Cove. |
+| **Keep engines current** | Update or roll back gallery-dl and yt-dlp in Settings. FFmpeg, ffprobe, and optional aria2 acceleration ship with Cove. |
 
 ## Install and use
 
@@ -69,6 +69,7 @@ Cove’s outline launcher icon follows your wallpaper when **Themed icons** is e
 ### Video streams
 
 - yt-dlp handles accessible direct audio and video, HLS, and DASH. Cove uses the downloader's native HTTP support for segments.
+- Turn on **Use aria2** in **Download options** to use multiple connections for eligible direct HTTP(S) transfers through yt-dlp. Select **yt-dlp** explicitly to accelerate a direct file link. Hosts that serve a single stream can still download through one connection. [aria2 build and source](docs/aria2.md)
 - Choose **Best video**, **Up to 1080p**, **Up to 720p**, or **Audio only** for yt-dlp. Audio only saves an original audio stream where available or extracts the original track into a Matroska audio file. Enter subtitle language codes to save available subtitles beside the video.
 - The bundled FFmpeg 8.1.4 tools merge separate streams and remux common containers such as MP4, WebM and Matroska. The Android build is configured for local files. When the executables are unavailable, Cove uses a single compatible stream.
 - Cove bundles yt-dlp 2026.12.12 with its `default` Python extra. Deno's upstream releases have no Android build. Cove uses the standard HTTP clients and does not offer browser impersonation, site challenge bypasses, a sign-in flow or DRM playback. Some otherwise listed sites need capabilities outside this build.
@@ -96,8 +97,11 @@ Install JDK 17, Python 3.12, Android SDK platform 35, platform-tools and build-t
 
 For stream merging, install Android NDK r29 on Linux x86-64 and set `ANDROID_NDK_HOME`. Run `./tools/build-ffmpeg.sh` to build both ABIs or pass `arm64-v8a` for an ARM64-only build. The script checks the upstream source archive before compiling it. Gradle packages the executables from `app/src/main/jniLibs`. Builds without those files can download single streams.
 
+Run `python3 tools/prepare-aria2.py` to include the pinned JunkFood02 native build. Pass `--abi arm64-v8a` to prepare only the files for an ARM64-only APK. [aria2 build details](docs/aria2.md)
+
 ```sh
 ./tools/build-ffmpeg.sh
+python3 tools/prepare-aria2.py
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease
@@ -130,6 +134,7 @@ COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s t
 - `app/src/main/java/app/cove` contains the Compose screens, SQLite queue, foreground service, MediaStore publishing and Python bindings.
 - `app/src/main/python/downloader.py` runs media downloads with the selected engine and relays file and progress events to Kotlin.
 - `app/src/main/python/resume.py` validates direct HTTP transfers and records checkpoints for resuming them.
+- `app/src/main/python/aria2_bridge.py` connects the optional native downloader to yt-dlp and Cove’s queue.
 - `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
 - `app/src/main/res/drawable` contains the original vector illustrations and icons.
 
@@ -137,4 +142,4 @@ Cove is provided under GPL-2.0-only. See [LICENSE](LICENSE). gallery-dl is copyr
 
 FFmpeg and ffprobe are bundled executables built from unmodified FFmpeg 8.1.4 source under LGPL-2.1-or-later. The LGPL text is included in the APK. [FFmpeg source](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) · [Build configuration](tools/build-ffmpeg.sh)
 
-Cove uses Kotlin, Jetpack Compose, and Python 3.12 through Chaquopy. Interface and workflow references include [Seal](https://github.com/JunkFood02/Seal), [Gabi](https://github.com/Hotaro26/gabi), and [Sleeve](https://github.com/Burry071/sleeve).
+Cove uses Kotlin, Jetpack Compose, and Python 3.12 through Chaquopy. Interface and workflow references include [Seal](https://github.com/JunkFood02/Seal), [Gabi](https://github.com/Hotaro26/gabi), and [Sleeve](https://github.com/Burry071/sleeve). The bundled aria2 binary and its supporting libraries come from [JunkFood02’s youtubedl-android distribution](https://github.com/JunkFood02/youtubedl-android#aria2c).
