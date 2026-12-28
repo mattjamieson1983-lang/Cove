@@ -16,8 +16,8 @@ android {
         applicationId = "app.cove.gallery"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.3.0"
         buildConfigField("String", "FFMPEG_VERSION", "\"8.1.4\"")
         ndk {
             abiFilters += "arm64-v8a"
