@@ -35,7 +35,11 @@ class TransferListener(
     private val documentDir by lazy { tree?.let(::documentDirectory) }
     private val storage by lazy { TransferStorage(app, folder, item.options.destination) }
 
-    fun cancelled() = !running() || app.downloads.find(item.id)?.phase != Phase.RUNNING
+    fun cancelled() = !running() || when (app.downloads.find(item.id)?.phase) {
+        Phase.RUNNING, Phase.FINISHING -> false
+        else -> true
+    }
+    fun stopRequested() = app.downloads.find(item.id)?.phase == Phase.FINISHING
     fun progress(done: Long, total: Long) = app.downloads.progress(item.id, done, total)
     fun shouldSkip(key: String) = app.downloads.skip(item.id, key)
     fun storageIssue(incoming: Long, published: Long, mergeExtra: Long) =
@@ -114,20 +118,22 @@ class TransferListener(
     private fun documentDirectory(tree: Uri): Uri {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
-        if (!item.options.bySite) return root
-        val host = item.host.take(100)
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
+        return item.folders.fold(root) { parent, name -> documentDirectory(tree, parent, name) }
+    }
+
+    private fun documentDirectory(tree: Uri, parent: Uri, name: String): Uri {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent))
         val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
         resolver.query(children, columns, null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
-                if (cursor.getString(1) == host && cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                if (cursor.getString(1) == name && cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
                     return DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
                 }
             }
         }
-        return checkNotNull(DocumentsContract.createDocument(resolver, root,
-            DocumentsContract.Document.MIME_TYPE_DIR, host))
+        return checkNotNull(DocumentsContract.createDocument(resolver, parent,
+            DocumentsContract.Document.MIME_TYPE_DIR, name))
     }
 }
 
@@ -153,7 +159,7 @@ class TransferRunner(private val app: CoveApp) {
                     when {
                         app.downloads.find(item.id)?.phase == Phase.STOPPING ->
                             app.downloads.transition(item.id, Phase.CANCELLED)
-                        unmetered -> app.downloads.transition(item.id, Phase.QUEUED)
+                        unmetered && !item.options.isRecording -> app.downloads.transition(item.id, Phase.QUEUED)
                         else -> app.downloads.transition(item.id, Phase.FAILED, "Interrupted. Retry to continue.")
                     }
                     throw e
@@ -198,15 +204,27 @@ class DownloadService : Service() {
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return NotificationCompat.Builder(this, CHANNEL)
+        val builder = NotificationCompat.Builder(this, CHANNEL)
             .setContentTitle(item?.host ?: "Cove")
-            .setContentText(item?.let { "${it.phase.title} · ${it.fileCount}" } ?: "Preparing download…")
+            .setContentText(item?.let { "${it.status} · ${it.fileCount}" } ?: "Preparing download…")
             .setSmallIcon(R.drawable.ic_download)
             .setProgress(100, ((item?.fraction ?: 0f) * 100).toInt(), item?.fraction == null)
-            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+        if (item?.phase == Phase.RUNNING && item.options.isRecording) {
+            val finish = PendingIntent.getService(this, 0, Intent(this, DownloadService::class.java)
+                .setAction(FINISH_RECORDING).setData(Uri.fromParts("cove-recording", item.id.toString(), null)),
+                PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(R.drawable.ic_download, "Finish and save", finish)
+        }
+        return builder.build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == FINISH_RECORDING) {
+            intent.data?.schemeSpecificPart?.toLongOrNull()?.let(app.downloads::finishRecording)
+            if (worker?.isActive != true) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (worker?.isActive == true) return START_NOT_STICKY
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, notification(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -244,6 +262,7 @@ class DownloadService : Service() {
 
     companion object {
         private const val CHANNEL = "downloads"
+        private const val FINISH_RECORDING = "app.cove.finishRecording"
 
         fun enqueue(context: Context, urls: List<String>, options: Options) {
             if (urls.isEmpty()) return

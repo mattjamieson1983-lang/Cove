@@ -7,6 +7,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +51,9 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     var chooseFormat by rememberSaveable { mutableStateOf(false) }
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val media = if (options.cbz) Media.IMAGES else options.media
+    val streamlink = options.backend == Backend.STREAMLINK
+    val cyberdrop = options.backend == Backend.CYBERDROP
+    val providerEndpoint by engine.cyberdropEndpoint.collectAsStateWithLifecycle(engine.cyberdropCredentials().endpoint)
     var selected by rememberSaveable(url, options.backend, media) { mutableStateOf<ArrayList<String>?>(null) }
     val preview by produceState<MediaPreview?>(null, url, Triple(options.backend, media, options.quality), retry) {
         value = null
@@ -56,10 +62,11 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     val info = preview
     val entries = info?.entries.orEmpty()
     val checked = selected?.toSet() ?: entries.mapTo(linkedSetOf()) { it.key }
-    val selection = options.copy(selected = checked)
+    val record = options.isRecording || (streamlink && info?.live == true)
+    val selection = options.copy(selected = checked, recording = record, skipExisting = options.skipExisting && !record)
     if (configure) {
         OptionsSheet(options, { configure = false }, perDownload = true, languages = info?.languages.orEmpty(),
-            aria2Available = engine.hasAria2) {
+            aria2Available = engine.hasAria2, cyberdropConfigured = providerEndpoint.isNotEmpty()) {
             encoded = it.json().toString()
             configure = false
         }
@@ -69,9 +76,10 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
         ModalBottomSheet(onDismissRequest = { chooseFormat = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = colors.surface) {
-            FormatChoices(info.formats, options.stream, engine.hasFfmpeg) { choice ->
+            FormatChoices(info.formats, options.stream, engine.hasFfmpeg, streamlink = streamlink) { choice ->
                 val next = if (choice == null) options.copy(stream = null) else
-                    options.copy(stream = choice, backend = Backend.VIDEO, quality = Quality.BEST)
+                    options.copy(stream = choice, backend = if (streamlink) Backend.STREAMLINK else Backend.VIDEO,
+                        quality = Quality.BEST)
                 encoded = next.json().toString()
                 chooseFormat = false
             }
@@ -102,7 +110,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                             Column(Modifier.weight(1f)) {
                                 Text(info.title, fontWeight = FontWeight.SemiBold, maxLines = 2,
                                     overflow = TextOverflow.Ellipsis)
-                                val detail = listOf(info.uploader,
+                                val detail = listOf(if (info.live) "Live" else "", info.uploader,
                                     info.duration.takeIf { it > 0 }?.let(DateUtils::formatElapsedTime).orEmpty(),
                                     info.size.takeIf { it > 0 }?.let { "~" + Formatter.formatFileSize(context, it) }.orEmpty())
                                     .filter(String::isNotEmpty).joinToString(" · ")
@@ -112,7 +120,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                     }
                     OptionRow(Icons.Rounded.Tune, "Download options", options.summary) { configure = true }
                     if (info?.formats?.isNotEmpty() == true) {
-                        OptionRow(Icons.Outlined.VideoLibrary, "Video format",
+                        OptionRow(Icons.Outlined.VideoLibrary, if (streamlink) "Stream quality" else "Video format",
                             options.stream?.label ?: "Automatic · ${options.quality.title}") { chooseFormat = true }
                     }
                     if (entries.isNotEmpty()) {
@@ -144,12 +152,18 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                 }
             }
             Column(Modifier.padding(top = 8.dp, bottom = 16.dp)) {
-                val ready = entries.isEmpty() || checked.isNotEmpty()
-                ActionButton(if (entries.isEmpty()) "Download" else "Download selected", Icons.Rounded.FileDownload,
+                val ready = (entries.isEmpty() || checked.isNotEmpty()) && (!cyberdrop || info?.error == "")
+                val action = when {
+                    record -> "Record stream"
+                    cyberdrop -> "Import selected"
+                    entries.isNotEmpty() -> "Download selected"
+                    else -> "Download"
+                }
+                ActionButton(action, if (record) Icons.Rounded.FiberManualRecord else Icons.Rounded.FileDownload,
                     { download(selection) }, enabled = ready)
                 if (info?.limited == true) {
                     TextButton({ download(options.copy(selected = emptySet())) }, Modifier.fillMaxWidth()) {
-                        Text("Download entire collection")
+                        Text(if (cyberdrop) "Import entire collection" else "Download entire collection")
                     }
                 }
                 TextButton({ save(info?.title.orEmpty(), selection) }, Modifier.fillMaxWidth(), enabled = ready) {
@@ -163,7 +177,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
 private enum class FormatFilter(val title: String) { ALL("All"), VIDEO("Video"), AUDIO("Audio") }
 
 @Composable
-internal fun FormatChoices(formats: List<PreviewFormat>, selected: StreamChoice?, ffmpeg: Boolean,
+internal fun FormatChoices(formats: List<PreviewFormat>, selected: StreamChoice?, ffmpeg: Boolean, streamlink: Boolean = false,
     choose: (StreamChoice?) -> Unit) {
     val context = LocalContext.current
     var filter by rememberSaveable { mutableStateOf(FormatFilter.ALL) }
@@ -175,7 +189,7 @@ internal fun FormatChoices(formats: List<PreviewFormat>, selected: StreamChoice?
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
-        SectionTitle("Video formats")
+        SectionTitle(if (streamlink) "Stream quality" else "Video formats")
         Spacer(Modifier.height(12.dp))
         Choices(FormatFilter.entries, filter, { it.title }) { filter = it }
         Spacer(Modifier.height(12.dp))
@@ -189,7 +203,7 @@ internal fun FormatChoices(formats: List<PreviewFormat>, selected: StreamChoice?
             }
             items(visible, key = { it.choice.id }) { format ->
                 val choice = format.choice
-                val kind = when (choice.kind) {
+                val kind = if (streamlink && choice.kind != StreamKind.AUDIO) "" else when (choice.kind) {
                     StreamKind.MUXED -> "Video and audio"
                     StreamKind.VIDEO -> if (ffmpeg) "Adds best available audio" else "Video only"
                     StreamKind.AUDIO -> "Audio only"
@@ -204,6 +218,40 @@ internal fun FormatChoices(formats: List<PreviewFormat>, selected: StreamChoice?
                     val label = listOf(choice.label, format.container).filter(String::isNotBlank).joinToString(" · ")
                     choose(choice.copy(label = label))
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CyberdropLibrarySheet(engine: Engine, close: () -> Unit, select: (CyberdropCollection) -> Unit) {
+    var retry by remember { mutableIntStateOf(0) }
+    val library by produceState<CyberdropLibrary?>(null, retry) {
+        value = null
+        value = engine.cyberdropCollections()
+    }
+    val result = library
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface) {
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 22.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item {
+                SectionTitle("Cyberdrop-DL library")
+                Spacer(Modifier.height(10.dp))
+                when {
+                    result == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    result.error.isNotEmpty() -> {
+                        Text(result.error, color = colors.error)
+                        TextButton({ retry += 1 }) { Text("Try again") }
+                    }
+                    result.collections.isEmpty() -> Text("No collections are available.", color = colors.onSurfaceVariant)
+                }
+            }
+            items(result?.collections.orEmpty(), key = { it.url }) { collection ->
+                ListItem(headlineContent = { Text(collection.title) },
+                    leadingContent = { Icon(Icons.Outlined.FolderOpen, null) },
+                    modifier = Modifier.fillMaxWidth().clickable { select(collection) })
+                HorizontalDivider()
             }
         }
     }
@@ -240,13 +288,15 @@ private fun PreviewThumbnail(thumbnail: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean, download: (List<String>, Options) -> Unit) {
+fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean,
+    cyberdropConfigured: Boolean = false, download: (List<String>, Options) -> Unit) {
     var text by remember { mutableStateOf("") }
     var encoded by rememberSaveable { mutableStateOf(defaults.json().toString()) }
     val options = remember(encoded) { Options.read(encoded) }
     var configure by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val urls = remember(text) { extractLinks(text).distinct().take(BATCH_LIMIT + 1).toList() }
+    val canQueue = options.backend != Backend.CYBERDROP || cyberdropConfigured
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(false) }
@@ -269,7 +319,8 @@ fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean, do
     }
 
     if (configure) {
-        OptionsSheet(options, { configure = false }, perDownload = true, aria2Available = aria2Available) {
+        OptionsSheet(options, { configure = false }, perDownload = true, aria2Available = aria2Available,
+            cyberdropConfigured = cyberdropConfigured) {
             encoded = it.json().toString()
             configure = false
         }
@@ -292,6 +343,7 @@ fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean, do
             }
             val status = when {
                 error.isNotEmpty() -> error
+                !canQueue -> CYBERDROP_SETUP
                 urls.size > BATCH_LIMIT -> "Use up to $BATCH_LIMIT links per batch."
                 urls.isEmpty() && text.isNotBlank() -> "No HTTP or HTTPS links found."
                 else -> "${urls.size} ${if (urls.size == 1) "link" else "links"}"
@@ -299,7 +351,7 @@ fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean, do
             Text(status, color = colors.onSurfaceVariant)
             OptionRow(Icons.Rounded.Tune, "Batch options", options.summary) { configure = true }
             ActionButton("Queue downloads", Icons.Rounded.FileDownload, { download(urls, options) },
-                !loading && error.isEmpty() && urls.size in 1..BATCH_LIMIT)
+                !loading && canQueue && error.isEmpty() && urls.size in 1..BATCH_LIMIT)
             Spacer(Modifier.height(24.dp))
         }
     }

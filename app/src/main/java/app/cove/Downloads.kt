@@ -19,10 +19,13 @@ class CoveApp : Application() {
 }
 
 enum class Media(val title: String) { ALL("All media"), IMAGES("Images"), VIDEOS("Videos") }
-enum class Backend(val title: String) { AUTO("Auto"), GALLERY("gallery-dl"), VIDEO("yt-dlp") }
+enum class Backend(val title: String) {
+    AUTO("Auto"), GALLERY("gallery-dl"), VIDEO("yt-dlp"), STREAMLINK("Streamlink"), CYBERDROP("Cyberdrop-DL")
+}
 enum class Quality(val title: String) {
     BEST("Best video"), HD("Up to 1080p"), SD("Up to 720p"), AUDIO("Audio only")
 }
+const val MAX_RECORD_MINUTES = 360
 enum class StreamKind { MUXED, VIDEO, AUDIO }
 
 data class StreamChoice(val id: String, val kind: StreamKind, val label: String) {
@@ -40,10 +43,17 @@ data class Options(
     val quality: Quality = Quality.BEST, val subtitles: String = "",
     val skipExisting: Boolean = true, val unmetered: Boolean = false,
     val cbz: Boolean = false, val selected: Set<String> = emptySet(),
-    val stream: StreamChoice? = null, val aria2: Boolean = false
+    val stream: StreamChoice? = null, val aria2: Boolean = false,
+    val recording: Boolean = false, val recordSeconds: Int = 0
 ) {
-    val summary get() = (stream?.label ?: if (cbz) "Comic archive" else if (backend == Backend.VIDEO) quality.title else media.title) +
-        "  ·  " + when {
+    val isRecording get() = backend == Backend.STREAMLINK && recording
+    val summary get() = (stream?.label ?: when {
+        cbz -> "Comic archive"
+        backend == Backend.VIDEO || backend == Backend.STREAMLINK -> quality.title
+        else -> media.title
+    }) + "  ·  " + when {
+        isRecording && recordSeconds > 0 -> "Record for ${recordSeconds / 60} min"
+        isRecording -> "Record until stopped"
         selected.isNotEmpty() -> "${selected.size} selected"
         limit == 0 -> "No limit"
         limit == 1 -> "1 file"
@@ -55,7 +65,9 @@ data class Options(
         .put("destination", destination).put("quality", quality.name).put("subtitles", subtitles)
         .put("skipExisting", skipExisting).put("unmetered", unmetered)
         .put("cbz", cbz).put("selected", JSONArray(selected.toList())).put("stream", stream?.json())
-        .put("aria2", aria2)
+        .put("aria2", aria2).apply {
+            if (isRecording) put("recording", true).put("recordSeconds", recordSeconds)
+        }
 
     companion object {
         fun read(encoded: String): Options {
@@ -71,19 +83,20 @@ data class Options(
                     selected.getString(it)
                 },
                 data.optJSONObject("stream")?.let(StreamChoice::read),
-                data.optBoolean("aria2")
+                data.optBoolean("aria2"), data.optBoolean("recording"),
+                data.optInt("recordSeconds").coerceIn(0, MAX_RECORD_MINUTES * 60)
             )
         }
     }
 }
 
 enum class Phase(val title: String) {
-    QUEUED("Queued"), RUNNING("Downloading"), STOPPING("Stopping"),
+    QUEUED("Queued"), RUNNING("Downloading"), FINISHING("Saving recording"), STOPPING("Stopping"),
     COMPLETE("Completed"), FAILED("Failed"), CANCELLED("Cancelled");
 
-    val active get() = this == QUEUED || this == RUNNING || this == STOPPING
+    val active get() = this == QUEUED || this == RUNNING || this == FINISHING || this == STOPPING
     val attention get() = when (this) {
-        RUNNING, STOPPING -> 0
+        RUNNING, FINISHING, STOPPING -> 0
         QUEUED -> 1
         FAILED -> 2
         COMPLETE -> 3
@@ -99,13 +112,20 @@ data class Transfer(
     val reason: String = "", val count: Int = 0, val cover: String = "",
     val bytes: Long = 0, val total: Long = 0, val skipped: Int = 0
 ) {
-    val host = URI(url).host.lowercase().removePrefix("www.")
-    val directory = "Download/Cove/" + if (options.bySite) host.take(100) + "/" else ""
+    private val source = URI(url)
+    val host = source.host.lowercase().removePrefix("www.")
+    val folders = if (options.bySite) listOfNotNull(host.take(100),
+        if (options.backend == Backend.CYBERDROP) collectionPath.matchEntire(source.rawPath.orEmpty())?.groupValues?.get(1)
+        else null) else emptyList()
+    val directory = "Download/Cove/" + folders.joinToString("/").takeIf(String::isNotEmpty)?.plus("/").orEmpty()
     val archiveScope = options.destination.ifBlank { directory } +
-        if (options.destination.isNotBlank() && options.bySite) "/${host.take(100)}" else ""
+        if (options.destination.isNotBlank() && folders.isNotEmpty()) "/" + folders.joinToString("/") else ""
     val fileCount get() = if (count == 1) "1 file" else "$count files"
     val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null
+    val status get() = if (phase == Phase.RUNNING && options.isRecording) "Recording" else phase.title
 }
+
+private val collectionPath = Regex("/v1/collections/([A-Za-z0-9_-]{1,64})/?")
 
 data class SavedFile(val uri: String, val name: String, val type: String)
 data class Bookmark(val id: Long, val url: String, val label: String, val options: Options)
@@ -185,6 +205,8 @@ class Downloads(context: Context) : AutoCloseable {
             WHERE unmetered=0 AND phase IN ('RUNNING','QUEUED')""")
         db.execSQL("UPDATE transfers SET phase='QUEUED' WHERE unmetered=1 AND phase='RUNNING'")
         db.execSQL("UPDATE transfers SET phase='CANCELLED' WHERE phase='STOPPING'")
+        db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Recording was interrupted before saving.'
+            WHERE phase='FINISHING'""")
         rows.value = db.rawQuery("""SELECT t.id, url, created, media, maximum, bySite, phase, reason,
             (SELECT count(*) FROM files WHERE task=t.id),
             (SELECT uri FROM files WHERE task=t.id ORDER BY id LIMIT 1), backend, settings, skipped
@@ -289,9 +311,14 @@ class Downloads(context: Context) : AutoCloseable {
     @Synchronized fun cancel(id: Long) {
         when (find(id)?.phase) {
             Phase.QUEUED -> transition(id, Phase.CANCELLED)
-            Phase.RUNNING -> transition(id, Phase.STOPPING)
+            Phase.RUNNING, Phase.FINISHING -> transition(id, Phase.STOPPING)
             else -> Unit
         }
+    }
+
+    @Synchronized fun finishRecording(id: Long) {
+        val item = find(id) ?: return
+        if (item.phase == Phase.RUNNING && item.options.isRecording) transition(id, Phase.FINISHING)
     }
 
     @Synchronized fun progress(id: Long, bytes: Long, total: Long) {

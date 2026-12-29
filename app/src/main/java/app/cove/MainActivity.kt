@@ -164,12 +164,16 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
     }
     val rows by app.downloads.items.collectAsStateWithLifecycle()
     val bookmarks by app.downloads.bookmarks.collectAsStateWithLifecycle()
+    val providerEndpoint by app.engine.cyberdropEndpoint.collectAsStateWithLifecycle(app.engine.cyberdropCredentials().endpoint)
+    val cyberdropConfigured = providerEndpoint.isNotEmpty()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var link by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     var showOptions by rememberSaveable { mutableStateOf(false) }
     var showBatch by rememberSaveable { mutableStateOf(false) }
+    var showLibrary by rememberSaveable { mutableStateOf(false) }
     var previewUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewFromLibrary by rememberSaveable { mutableStateOf(false) }
     var selection by rememberSaveable { mutableStateOf<Long?>(null) }
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
@@ -182,8 +186,12 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    val startDownload = { url: String ->
+    val startDownload = start@{ url: String ->
         focus.clearFocus()
+        if (options.backend == Backend.CYBERDROP && !cyberdropConfigured) {
+            error = CYBERDROP_SETUP
+            return@start
+        }
         enqueue(listOf(url), options)
         link = ""
         error = ""
@@ -215,13 +223,15 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
             selection = null
             showOptions = false
             showBatch = false
+            showLibrary = false
             previewUrl = null
+            previewFromLibrary = false
             link = shared
             error = if (shared.isEmpty()) "No gallery link in the shared text." else ""
             consume()
         }
     }
-    BackHandler(page != Page.HOME && !showOptions && !showBatch && previewUrl == null && selection == null) {
+    BackHandler(page != Page.HOME && !showOptions && !showBatch && !showLibrary && previewUrl == null && selection == null) {
         page = Page.HOME
     }
     MaterialTheme(colorScheme = appearanceColors(theme, isDark)) {
@@ -241,8 +251,9 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                                 else startDownload(pasted)
                             },
                             configure = { focus.clearFocus(); showOptions = true },
-                            preview = { currentUrl()?.let { focus.clearFocus(); previewUrl = it } },
+                            preview = { currentUrl()?.let { focus.clearFocus(); previewFromLibrary = false; previewUrl = it } },
                             batch = { focus.clearFocus(); showBatch = true },
+                            browseLibrary = if (cyberdropConfigured) ({ focus.clearFocus(); showLibrary = true }) else null,
                             saved = { focus.clearFocus(); page = Page.SAVED },
                             settings = { page = Page.SETTINGS },
                             history = { page = Page.HISTORY },
@@ -265,18 +276,28 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                 }
             }
         }
-        if (showOptions) OptionsSheet(options, { showOptions = false }, aria2Available = app.engine.hasAria2) {
+        if (showOptions) OptionsSheet(options, { showOptions = false }, aria2Available = app.engine.hasAria2,
+            cyberdropConfigured = cyberdropConfigured) {
             options = it
             prefs.edit().putString("defaults", it.json().toString()).apply()
             showOptions = false
         }
-        if (showBatch) BatchSheet(options, { showBatch = false }, app.engine.hasAria2) { urls, settings ->
+        if (showBatch) BatchSheet(options, { showBatch = false }, app.engine.hasAria2, cyberdropConfigured) { urls, settings ->
             enqueue(urls, settings)
             showBatch = false
             page = Page.HISTORY
         }
+        if (showLibrary) CyberdropLibrarySheet(app.engine, { showLibrary = false }) {
+            showLibrary = false
+            previewFromLibrary = true
+            previewUrl = it.url
+        }
         previewUrl?.let { url ->
-            PreviewSheet(url, options, app.engine, { previewUrl = null }, download = {
+            val previewOptions = if (previewFromLibrary && options.backend != Backend.CYBERDROP) {
+                options.copy(media = Media.ALL, backend = Backend.CYBERDROP, quality = Quality.BEST, subtitles = "",
+                    stream = null, selected = emptySet(), cbz = false, aria2 = false, recording = false, recordSeconds = 0)
+            } else options
+            PreviewSheet(url, previewOptions, app.engine, { previewUrl = null }, download = {
                 enqueue(listOf(url), it)
                 link = ""
                 previewUrl = null
@@ -301,7 +322,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
 private fun Home(
     link: String, error: String, options: Options, rows: List<Transfer>,
     edit: (String) -> Unit, paste: () -> Unit, downloadClipboard: () -> Unit, configure: () -> Unit,
-    preview: () -> Unit, batch: () -> Unit, saved: () -> Unit,
+    preview: () -> Unit, batch: () -> Unit, saved: () -> Unit, browseLibrary: (() -> Unit)?,
     settings: () -> Unit, history: () -> Unit, select: (Long) -> Unit,
     clearRecent: () -> Unit, download: () -> Unit
 ) {
@@ -354,7 +375,12 @@ private fun Home(
             Spacer(Modifier.height(10.dp))
             OptionRow(Icons.Rounded.Tune, "Download options", options.summary, configure)
             Spacer(Modifier.height(14.dp))
-            ActionButton("Download", Icons.Rounded.FileDownload, download)
+            val action = when {
+                options.isRecording -> "Record stream"
+                options.backend == Backend.CYBERDROP -> "Import collection"
+                else -> "Download"
+            }
+            ActionButton(action, if (options.isRecording) Icons.Rounded.FiberManualRecord else Icons.Rounded.FileDownload, download)
             if (link.isEmpty()) {
                 TextButton(downloadClipboard, Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Icon(Icons.Rounded.Bolt, null, Modifier.size(19.dp))
@@ -366,6 +392,11 @@ private fun Home(
                 if (link.isNotEmpty()) TextButton(preview) { Text("Preview") }
                 TextButton(batch) { Text("Batch links") }
                 TextButton(saved) { Text("Saved for later") }
+            }
+            if (browseLibrary != null) TextButton(browseLibrary, Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.FolderOpen, null, Modifier.size(19.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Browse Cyberdrop-DL library")
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

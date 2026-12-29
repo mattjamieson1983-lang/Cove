@@ -28,9 +28,9 @@ import kotlinx.coroutines.withContext
 private enum class Filter(val label: String) { ALL("All"), ACTIVE("Active"), FAILED("Failed"), FINISHED("Finished") }
 
 private fun Transfer.statusText(): String {
-    val status = if (phase == Phase.QUEUED && options.unmetered) "Queued for unmetered network" else phase.title
+    val statusText = if (phase == Phase.QUEUED && options.unmetered) "Queued for unmetered network" else status
     val previouslySaved = if (skipped > 0) " · $skipped skipped" else ""
-    return "$status · $fileCount$previouslySaved"
+    return "$statusText · $fileCount$previouslySaved"
 }
 
 @Composable
@@ -174,7 +174,8 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                     Text(item.options.summary, fontSize = 14.sp)
                     Text(item.options.backend.title, fontSize = 14.sp)
                     Text(folderLabel(item.options).let { label ->
-                        if (item.options.bySite) label.removeSuffix("/site") + "/" + item.host else label
+                        if (item.folders.isNotEmpty()) label.removeSuffix("/site") + "/" + item.folders.joinToString("/")
+                        else label
                     }, fontSize = 14.sp)
                     if (item.reason.isNotBlank()) Text(item.reason, Modifier.padding(top = 8.dp),
                         color = colors.error, style = MaterialTheme.typography.bodyMedium)
@@ -185,8 +186,14 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                 }
                 Spacer(Modifier.height(18.dp))
                 if (item.phase.active) {
-                    ActionButton(if (item.phase == Phase.STOPPING) "Stopping…" else "Cancel download",
-                        Icons.Rounded.Close, { downloads.cancel(item.id) }, item.phase != Phase.STOPPING)
+                    if (item.options.isRecording && item.phase in listOf(Phase.RUNNING, Phase.FINISHING)) {
+                        ActionButton(if (item.phase == Phase.FINISHING) "Saving recording…" else "Finish and save",
+                            Icons.Rounded.Check, { downloads.finishRecording(item.id) }, item.phase == Phase.RUNNING)
+                        TextButton({ downloads.cancel(item.id) }, Modifier.fillMaxWidth()) { Text("Discard recording") }
+                    } else {
+                        ActionButton(if (item.phase == Phase.STOPPING) "Stopping…" else "Cancel download",
+                            Icons.Rounded.Close, { downloads.cancel(item.id) }, item.phase != Phase.STOPPING)
+                    }
                 } else {
                     ActionButton(if (item.phase == Phase.COMPLETE) "Download again" else "Retry",
                         Icons.Rounded.Refresh, again)

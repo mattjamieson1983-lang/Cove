@@ -2,7 +2,7 @@
   <img src="docs/branding/cove-banner.png" width="100%" alt="Cove">
 </p>
 
-Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dlp**, and bundled **FFmpeg**. Cove runs on your device and packages both engines in a single APK.
+Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dlp**, **Streamlink**, and bundled **FFmpeg**. The engines run on your device in a single APK. Cove can also import completed downloads from your own Cyberdrop-DL library.
 
 **Android 10+ · ARM64 and x86-64**
 
@@ -22,6 +22,8 @@ Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dl
 | **Batch and archive** | Paste links, import a text list, or package a gallery as CBZ. Skip items Cove has already saved to the destination. |
 | **Recover transfers** | Retry failed jobs in place. Cove checks the server’s file validator before reusing partial bytes for eligible direct links. |
 | **Save on your terms** | Choose a folder, save links for later, or wait for an unmetered connection. Cove checks local space for downloads, merges, and file saving. |
+| **Record live streams** | Preview available Streamlink qualities and set a recording length or finish and save from the queue. |
+| **Import completed collections** | Browse an authenticated Cyberdrop-DL library and save a whole collection or selected files. |
 | **Keep engines current** | Update or roll back gallery-dl and yt-dlp in Settings. FFmpeg, ffprobe, and optional aria2 acceleration ship with Cove. |
 
 ## Install and use
@@ -76,6 +78,18 @@ Cove’s outline launcher icon follows your wallpaper when **Themed icons** is e
 
 File type filtering uses extensions. A retry checks the source again for missing items. Cancellation is cooperative and may wait for an in-flight request or local merge. Android can limit long background transfers. Interrupted work stays visible for manual retry. [gallery-dl supported sites](https://gdl-org.github.io/docs/supportedsites.html) · [yt-dlp supported sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)
 
+### Streamlink recording
+
+1. Select **Streamlink** in **Download options**. Open **Preview** to select an available quality for the stream.
+2. For a live capture, enable **Record live stream** or use **Record stream** in a live preview. You can enter a recording length in minutes.
+3. Open the active transfer or its notification to **Finish and save**. **Cancel** discards the active capture.
+
+Streamlink 8.7.0 uses its HTTP, HLS, and DASH readers. Cove uses its bundled FFmpeg when a stream needs separate tracks merged. Live captures save as distinct files, even when they share a source URL. [Streamlink documentation](https://streamlink.github.io/)
+
+### Cyberdrop-DL library
+
+Run Cyberdrop-DL separately and serve its completed media folders using the Cove library provider. Open **Settings → Download engines → Cyberdrop-DL library** and enter the HTTPS address and access token. Use **Browse Cyberdrop-DL library** on the home screen to choose a collection. Preview files before saving, or queue a whole collection with Cove’s file limits, folder settings, and duplicate tracking. [Provider setup](docs/cyberdrop-library.md)
+
 ## Updating download engines
 
 Open **Settings → Download engines** and select **Check for updates** under **gallery-dl** or **yt-dlp**. Choose **Install** when a compatible version appears. Each engine can independently **Restore bundled version**. Changes apply after active downloads finish. Cove ships with gallery-dl 1.32.23 and yt-dlp 2026.12.12.
@@ -99,9 +113,12 @@ For stream merging, install Android NDK r29 on Linux x86-64 and set `ANDROID_NDK
 
 Run `python3 tools/prepare-aria2.py` to include the pinned JunkFood02 native build. Pass `--abi arm64-v8a` to prepare only the files for an ARM64-only APK. [aria2 build details](docs/aria2.md)
 
+Run `python3 tools/build-streamlink-wheels.py` with the same Linux Android NDK r29 setup before assembling the APK. It verifies the libxml2 and libxslt source archives and builds the wheels with 16 KB page alignment. Pass `--abi arm64-v8a` to prepare only the phone architecture.
+
 ```sh
 ./tools/build-ffmpeg.sh
 python3 tools/prepare-aria2.py
+python3 tools/build-streamlink-wheels.py
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease
@@ -118,11 +135,11 @@ Robolectric tests cover queue recovery, storage estimates, and rendering at two 
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install gallery-dl==1.32.23 requests==2.32.5 packaging==25.0 'yt-dlp[default]==2026.12.12'
+python -m pip install gallery-dl==1.32.23 requests==2.32.5 packaging==25.0 'yt-dlp[default]==2026.12.12' streamlink==8.7.0
 PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v
 ```
 
-The suite uses local HTTP fixtures for resume validation and both download engines. With host FFmpeg and ffprobe installed, it also verifies that Auto downloads a DASH manifest and merges its audio and video tracks. For an optional end-to-end PyPI upgrade, start with an earlier gallery-dl version in that virtual environment and enable the live test. This downloads and imports the current release in a temporary directory and checks rollback.
+The suite uses local HTTP fixtures for resume validation and download engines, plus local HTTPS for Cyberdrop-DL library imports. With host FFmpeg and ffprobe installed, it verifies HLS quality selection, separate DASH tracks, and recording controls. For an optional end-to-end PyPI upgrade, start with an earlier gallery-dl version in that virtual environment and enable the live test. This downloads and imports the current release in a temporary directory and checks rollback.
 
 ```sh
 python -m pip install gallery-dl==1.32.22
@@ -135,10 +152,14 @@ COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s t
 - `app/src/main/python/downloader.py` runs media downloads with the selected engine and relays file and progress events to Kotlin.
 - `app/src/main/python/resume.py` validates direct HTTP transfers and records checkpoints for resuming them.
 - `app/src/main/python/aria2_bridge.py` connects the optional native downloader to yt-dlp and Cove’s queue.
+- `app/src/main/python/streamlink_bridge.py` resolves streams and records or saves them through Cove’s queue.
+- `app/src/main/python/cyberdrop_bridge.py` reads media from the standalone provider in `tools/cyberdrop-library.py`.
 - `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
 - `app/src/main/res/drawable` contains the original vector illustrations and icons.
 
 Cove is provided under GPL-2.0-only. See [LICENSE](LICENSE). gallery-dl is copyright Mike Fährmann and contributors under GPL-2.0-only. Its license is included in the app, and the unmodified Python sources are packaged in the APK under `assets/chaquopy/requirements-common.imy` (ZIP format). Other dependencies retain their respective licenses.
+
+Streamlink is copyright Christopher Rosell and the Streamlink Team under BSD-2-Clause. The license is bundled with Cove. The separate Cyberdrop-DL project uses GPL-3.0-only. Cove’s integration reads library files through a standalone HTTP provider. [Streamlink license](app/src/main/assets/streamlink-LICENSE.txt) · [Cyberdrop-DL license](https://github.com/Cyberdrop-DL/cyberdrop-dl/blob/main/LICENSE)
 
 FFmpeg and ffprobe are bundled executables built from unmodified FFmpeg 8.1.4 source under LGPL-2.1-or-later. The LGPL text is included in the APK. [FFmpeg source](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) · [Build configuration](tools/build-ffmpeg.sh)
 

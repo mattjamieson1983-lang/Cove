@@ -324,7 +324,8 @@ def _http_url(url):
 
 
 def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="",
-             settings="{}", partials="", aria2="", aria2_cache=""):
+             settings="{}", partials="", aria2="", aria2_cache="",
+             cyberdrop_endpoint="", cyberdrop_token=""):
     if not _http_url(url):
         return "Enter a valid HTTP or HTTPS gallery link."
     settings = json.loads(settings)
@@ -333,6 +334,17 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
     gallery_dir = Path(modules)
     video_dir = gallery_dir.with_name(engine.VIDEO)
     try:
+        if backend == "STREAMLINK":
+            import streamlink_bridge
+
+            return streamlink_bridge.download(url, out, ffmpeg)
+        if backend == "CYBERDROP":
+            import cyberdrop_bridge
+
+            if comic:
+                return _comic_download(url, out, lambda: cyberdrop_bridge.download(
+                    url, out, cyberdrop_endpoint, cyberdrop_token))
+            return cyberdrop_bridge.download(url, out, cyberdrop_endpoint, cyberdrop_token)
         with engine.session_lock:
             out.poll()
             if backend == "VIDEO" or engine.has_update(video_dir, engine.VIDEO):
@@ -340,7 +352,7 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
             if backend == "VIDEO":
                 return _video_download(url, out, ffmpeg)
             if comic:
-                return _comic_download(gallery_dir, url, out, ffmpeg)
+                return _comic_download(url, out, lambda: _gallery_download(gallery_dir, url, out, False, ffmpeg))
             return _gallery_download(gallery_dir, url, out, backend == "AUTO", ffmpeg)
     except _Finished:
         return ""
@@ -373,7 +385,7 @@ def _gallery_config(pkg, ffmpeg, folder=None):
         cfg.clear()
 
 
-def _comic_download(modules, url, out, ffmpeg):
+def _comic_download(url, out, collect):
     key = _stable_key("c", url, sorted(out.selected), out.limit)
     if out.already_saved(key):
         return ""
@@ -382,7 +394,7 @@ def _comic_download(modules, url, out, ffmpeg):
     with ZipFile(path, "w", ZIP_STORED) as comic:
         out.comic = comic
         try:
-            error = _gallery_download(modules, url, out, False, ffmpeg)
+            error = collect()
         except _Finished:
             out.poll()
             error = ""

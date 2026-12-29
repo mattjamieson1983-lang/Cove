@@ -7,6 +7,7 @@ plugins {
 
 val arm64Only = providers.gradleProperty("arm64Only").orNull.toBoolean()
 val ytDlpVersion = "2026.12.12"
+val streamlinkVersion = "8.7.0"
 
 android {
     namespace = "app.cove"
@@ -16,9 +17,10 @@ android {
         applicationId = "app.cove.gallery"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.4.0"
         buildConfigField("String", "FFMPEG_VERSION", "\"8.1.4\"")
+        buildConfigField("String", "STREAMLINK_VERSION", "\"$streamlinkVersion\"")
         ndk {
             abiFilters += "arm64-v8a"
             if (!arm64Only) abiFilters += "x86_64"
@@ -56,11 +58,17 @@ chaquopy {
     defaultConfig {
         version = "3.12"
         pyc { pip = false }
+        extractPackages("streamlink", "pycountry")
         pip {
+            options("--find-links", layout.projectDirectory.dir("streamlink-wheels").asFile.path)
             install("gallery-dl==1.32.23")
             install("requests==2.32.5")
             install("packaging==25.0")
             install("yt-dlp[default]==$ytDlpVersion")
+            install("streamlink==$streamlinkVersion")
+            install("lxml==5.3.0")
+            install("chaquopy-libxml2==2.13.9")
+            install("chaquopy-libxslt==1.1.43")
         }
     }
 }

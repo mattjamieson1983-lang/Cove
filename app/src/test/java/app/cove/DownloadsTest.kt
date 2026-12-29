@@ -72,6 +72,47 @@ class DownloadsTest {
         store.close()
     }
 
+    @Test fun recordingCanFinishAndSaveIndependentlyOfDiscard() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val recording = Options(backend = Backend.STREAMLINK, recording = true, recordSeconds = 120,
+            stream = StreamChoice("720p", StreamKind.MUXED, "720p"))
+        assertEquals(recording, Options.read(recording.json().toString()))
+        assertFalse(Options.read("""{"backend":"VIDEO"}""").isRecording)
+        val store = app.downloads
+        val ordinary = store.add("https://example.com/video", Options(backend = Backend.STREAMLINK))
+        store.transition(ordinary.id, Phase.RUNNING)
+        store.finishRecording(ordinary.id)
+        assertEquals(Phase.RUNNING, store.find(ordinary.id)?.phase)
+
+        val live = store.add("https://example.com/live", recording)
+        store.transition(live.id, Phase.RUNNING)
+        val listener = TransferListener(app, live, app.cacheDir) { true }
+        assertFalse(listener.stopRequested())
+        store.finishRecording(live.id)
+        assertEquals(Phase.FINISHING, store.find(live.id)?.phase)
+        assertTrue(listener.stopRequested())
+        assertFalse(listener.cancelled())
+        store.cancel(live.id)
+        assertTrue(listener.cancelled())
+        assertFalse(listener.stopRequested())
+    }
+
+    @Test fun cyberdropLibrariesUseHttpsAndKeepCollectionFoldersSeparate() {
+        assertEquals("https://library.example.org", cyberdropOrigin(" https://LIBRARY.example.org:443/ "))
+        assertNull(cyberdropOrigin("http://library.example.org"))
+        assertNull(cyberdropOrigin("https://token@library.example.org"))
+        assertNull(cyberdropOrigin("https://library.example.org/v1"))
+        assertFalse(validCyberdropToken("token\r\n" + "a".repeat(32)))
+        val options = Options(backend = Backend.CYBERDROP)
+        val collection = Transfer(1, "https://library.example.org/v1/collections/gallery-5", options)
+        val unrelated = Transfer(2, "https://library.example.org/v1/collections/other", options)
+        assertEquals("Download/Cove/library.example.org/gallery-5/", collection.directory)
+        assertNotEquals(collection.archiveScope, unrelated.archiveScope)
+        assertEquals("Download/Cove/", collection.copy(options = options.copy(bySite = false)).directory)
+        assertEquals("Download/Cove/library.example.org/", collection.copy(
+            url = "https://library.example.org/v1/collections/anything%2Finvalid").directory)
+    }
+
     @Test fun preservesBatchOptionsAndSavedLinksAfterClearingHistory() {
         val app = RuntimeEnvironment.getApplication()
         val urls = extractLinks("one https://example.org/a\nhttps://example.org/b https://example.org/a")
