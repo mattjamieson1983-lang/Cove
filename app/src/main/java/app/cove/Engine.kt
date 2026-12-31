@@ -5,8 +5,6 @@ import androidx.annotation.Keep
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 
@@ -79,39 +77,14 @@ class Engine(private val context: Context) {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
         Python.getInstance()
     }
-    private val states = PythonEngine.entries.associateWith { MutableStateFlow(EngineState()) }
-    private val views = states.mapValues { it.value.asStateFlow() }
-    fun status(engine: PythonEngine) = views.getValue(engine)
+    internal val updates = EngineUpdates(scope, ::manage, CoveUpdates::check)
 
-    @Synchronized fun manage(engine: PythonEngine, action: String) {
-        val state = states.getValue(engine)
-        val old = state.value
-        if (old.busy.isNotEmpty()) return
-        val label = when (action) {
-            "check" -> "Checking PyPI…"
-            "install" -> "Verifying update…"
-            "reset" -> "Restoring…"
-            else -> "Loading…"
-        }
-        state.value = old.copy(busy = label, message = "", failed = false)
-        scope.launch {
-            state.value = try {
-                val result = python.getModule("engine")
-                    .callAttr("manage", directory(engine), action, old.available, engine.project)
-                val data = JSONObject(result.toString())
-                EngineState(data.getString("version"), data.getString("bundled"),
-                    data.optString("available"), data.optString("note"))
-            } catch (e: Exception) {
-                val message = e.message.orEmpty().substringBefore('\n')
-                val info = when {
-                    message.startsWith("ValueError:") -> message.substringAfter(": ")
-                    action == "check" -> "Couldn’t reach PyPI. Check your connection and try again."
-                    action == "install" -> "Couldn’t install this release. Your current engine is unchanged."
-                    else -> "Couldn’t load " + engine.project + ". Try restoring the bundled version."
-                }
-                old.copy(message = info, failed = true)
-            }
-        }
+    private fun manage(engine: PythonEngine, action: String, wanted: String): EngineState {
+        val result = python.getModule("engine")
+            .callAttr("manage", directory(engine), action, wanted, engine.project)
+        val data = JSONObject(result.toString())
+        return EngineState(data.getString("version"), data.getString("bundled"),
+            data.optString("available"), data.optString("note"))
     }
 
     fun download(folder: File, partials: File, item: Transfer, limit: Int, listener: TransferListener): String {

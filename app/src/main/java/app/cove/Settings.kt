@@ -39,16 +39,24 @@ fun Settings(
     val context = LocalContext.current
     var showLicense by rememberSaveable { mutableStateOf(false) }
     var showUpdate by remember { mutableStateOf(false) }
+    var batchRelease by remember { mutableStateOf<CoveRelease?>(null) }
+    val updates by engine.updates.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", back)
         OptionRow(Icons.Outlined.Backup, "Backup and restore", "Two-way sync, snapshots and verified ZIPs", backup)
         Spacer(Modifier.height(16.dp))
         SectionTitle("Download engines")
         Spacer(Modifier.height(12.dp))
+        UpdateAllButton(updates, engine.updates::updateAll) {
+            batchRelease = updates.batch?.release
+            showUpdate = true
+        }
+        Spacer(Modifier.height(16.dp))
         PythonEngine.entries.forEach { backend ->
-            val state by engine.status(backend).collectAsStateWithLifecycle()
-            LaunchedEffect(backend) { engine.manage(backend, "status") }
-            EnginePanel(if (backend == PythonEngine.STREAMLINK) "Streamlink" else backend.project, state) { engine.manage(backend, it) }
+            LaunchedEffect(engine,backend) { engine.updates.manage(backend, "status") }
+            EnginePanel(backend.displayName, updates.engines.getValue(backend), updates.batch?.running != true) {
+                engine.updates.manage(backend,it)
+            }
             Spacer(Modifier.height(12.dp))
         }
         OptionRow(Icons.Outlined.VideoLibrary, "FFmpeg " + BuildConfig.FFMPEG_VERSION,
@@ -84,7 +92,7 @@ fun Settings(
         Spacer(Modifier.height(22.dp))
     }
 
-    if (showUpdate) UpdateDialog(engine.hasFfmpeg) { showUpdate = false }
+    if (showUpdate) UpdateDialog(engine.hasFfmpeg, batchRelease) { showUpdate = false; batchRelease = null }
     if (showLicense) {
         AlertDialog(onDismissRequest = { showLicense = false }, title = { Text("Cove " + BuildConfig.VERSION_NAME) },
             text = {
@@ -136,7 +144,34 @@ fun AppearanceSwitch(title: String, subtitle: String, checked: Boolean, enabled:
 }
 
 @Composable
-fun EnginePanel(name: String, state: EngineState, action: (String) -> Unit) {
+internal fun UpdateAllButton(state: UpdateScreenState, update: () -> Unit, review: () -> Unit) {
+    val batch = state.batch
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(update, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = state.canStart, shape = softCorners) {
+            if (batch?.running == true) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Refresh, null, Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (batch?.running == true) "Updating engines…" else "Update all engines",textAlign = TextAlign.Center)
+        }
+        if (batch == null || batch.running) {
+            Text(batch?.progress ?: "Install compatible updates from PyPI and check for bundled tool updates.",
+                style = MaterialTheme.typography.bodySmall,color = colors.onSurfaceVariant,textAlign = TextAlign.Center)
+        } else {
+            Text(batch.summary,style = MaterialTheme.typography.labelLarge,
+                color = if (batch.failed > 0) colors.error else colors.primary)
+            when {
+                batch.releaseFailed -> TextButton(review) { Text("Couldn’t check Cove · Try again") }
+                batch.release?.available == true -> TextButton(review) { Text("Review Cove ${batch.release.version} update") }
+                else -> Text("No newer Cove update for bundled tools.",style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
+fun EnginePanel(name: String, state: EngineState, enabled: Boolean = true, action: (String) -> Unit) {
     val busy = state.busy.isNotEmpty()
     val upgrade = state.available.isNotEmpty()
     val custom = state.bundled != state.version
@@ -163,7 +198,7 @@ fun EnginePanel(name: String, state: EngineState, action: (String) -> Unit) {
             color = if (state.failed) colors.error else colors.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
         Button({ action(if (upgrade) "install" else "check") }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            enabled = !busy, shape = softCorners) {
+            enabled = enabled && !busy, shape = softCorners) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             else Icon(if (upgrade) Icons.Rounded.Download else Icons.Rounded.Refresh, null, Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
@@ -174,7 +209,7 @@ fun EnginePanel(name: String, state: EngineState, action: (String) -> Unit) {
             })
         }
         if (custom || (state.failed && state.version.isBlank())) {
-            TextButton({ reset = true }, Modifier.fillMaxWidth(), enabled = !busy) {
+            TextButton({ reset = true }, Modifier.fillMaxWidth(), enabled = enabled && !busy) {
                 Text("Restore bundled version ${state.bundled}")
             }
         }

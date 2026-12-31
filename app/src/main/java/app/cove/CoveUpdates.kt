@@ -73,10 +73,11 @@ internal object CoveUpdates {
 }
 
 @Composable
-internal fun UpdateDialog(bundled: Boolean, close: () -> Unit) {
+internal fun UpdateDialog(bundled: Boolean, known: CoveRelease? = null, close: () -> Unit) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
-    val release by produceState<CoveRelease?>(null) {
+    val release by produceState(known,known) {
+        if (known != null) return@produceState
         try {
             value = withContext(Dispatchers.IO) { CoveUpdates.check() }
         } catch (error: CancellationException) {
