@@ -248,6 +248,8 @@ def _save(library, session, identifier, item, out):
             raise LibraryError("The library transfer ended early. Retry this download.")
         out.poll()
         part.replace(path)
+        if hasattr(out, "metadata"):
+            out.metadata({"title": item["name"], "album": identifier}, "Cyberdrop-DL")
         out.success(path, item["key"])
     except requests.RequestException:
         raise LibraryError("The library transfer was interrupted. Retry this download.") from None

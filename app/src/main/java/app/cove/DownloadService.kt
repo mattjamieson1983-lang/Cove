@@ -21,6 +21,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
+import org.json.JSONObject
 
 /** Called from the Python bridge on the single download worker. */
 @Keep
@@ -32,18 +33,26 @@ class TransferListener(
     private val tree by lazy {
         item.options.destination.takeIf { it.isNotEmpty() }?.let(Uri::parse)
     }
-    private val documentDir by lazy { tree?.let(::documentDirectory) }
+    private var details = JSONObject()
     private val storage by lazy { TransferStorage(app, folder, item.options.destination) }
 
     fun cancelled() = !running() || when (app.downloads.find(item.id)?.phase) {
         Phase.RUNNING, Phase.FINISHING -> false
         else -> true
     }
+    fun metadata(encoded: String) { details = JSONObject(encoded) }
+    fun discardRequested() = app.downloads.find(item.id)?.phase == Phase.STOPPING
     fun stopRequested() = app.downloads.find(item.id)?.phase == Phase.FINISHING
     fun progress(done: Long, total: Long) = app.downloads.progress(item.id, done, total)
     fun shouldSkip(key: String) = app.downloads.skip(item.id, key)
-    fun storageIssue(incoming: Long, published: Long, mergeExtra: Long) =
-        storage.issue(incoming, published, mergeExtra)
+    fun storageIssue(incoming: Long, published: Long, mergeExtra: Long): String {
+        val cap = app.getSharedPreferences("options", Context.MODE_PRIVATE).getLong("libraryLimit", 0)
+        val issue = if (cap > 0 && app.library.entries.value.storageBytes() + published > cap)
+            "Cove library size limit reached. Adjust it in Library."
+        else storage.issue(incoming, published, mergeExtra)
+        if (issue.isNotEmpty()) storageAlert(app, issue)
+        return issue
+    }
 
     fun save(paths: String, key: String) {
         val list = JSONArray(paths)
@@ -54,34 +63,91 @@ class TransferListener(
         }
         check(files.isNotEmpty())
         val staged = mutableListOf<SavedFile>()
+        val records = mutableListOf<LibraryEntry>()
+        val manifests = mutableListOf<SavedFile>()
+        val options = item.options
+        val meta = details.put("engine", details.optString("engine").ifBlank { options.backend.title })
+        val base = files.first().nameWithoutExtension
+        val sub = options.folderPattern.split('/').filter(String::isNotBlank).take(4)
+            .map { item.expand(it, base, meta) }
+        val archive = if (options.archiveMode) listOf(
+            base.cleanPart(54) + "-" + java.util.UUID.randomUUID().toString().take(10)) else emptyList()
+        val parent = item.folders + sub + archive
+        val checks = StringBuilder()
+        val outputs = JSONArray()
         try {
-            files.forEach { staged.add(publish(it)) }
+            files.forEachIndexed { i, file ->
+                val (sha, length) = file.inputStream().use { fingerprint(it, ::cancelled) }
+                val existing = if (options.deduplicate && !options.archiveMode && !options.isRecording)
+                    app.library.duplicate(sha, options.destination, ::cancelled) else null
+                val desc = JSONObject(meta.toString())
+                val type = mime(file)
+                analyze(file, type, desc)
+                val child = when {
+                    !options.archiveMode -> ""
+                    i == 0 -> "media"
+                    type.startsWith("image/") -> "thumbnails"
+                    else -> "subtitles"
+                }
+                val name = if (options.pattern.isNotBlank() && i == 0)
+                    item.expand(options.pattern, base, desc) + "." + file.extension.cleanPart(12)
+                    else file.nameWithoutExtension.cleanPart(135) + "." + file.extension.cleanPart(12)
+                val saved = if (existing != null) SavedFile(existing.uri, existing.name, existing.type)
+                    else publish(file, name, type, if (child.isEmpty()) parent else parent + child).also(staged::add)
+                val record = LibraryEntry.from(saved, item).copy(sha256 = sha, size = length,
+                    metadata = desc.toString(), health = "Saved")
+                records.add(record)
+                if (options.archiveMode) {
+                    checks.append(sha).append("  ").append(child).append('/').append(saved.name).append('\n')
+                    outputs.put(record.json().put("path", "$child/${saved.name}"))
+                }
+            }
+            if (options.archiveMode) {
+                fun write(name: String, content: String, mime: String) {
+                    val temp = File.createTempFile("cove-", ".txt", folder)
+                    try {
+                        temp.writeText(content)
+                        val saved = publish(temp, name, mime, parent)
+                        manifests.add(saved)
+                        if (name != "SHA256SUMS") checks.append(temp.inputStream().use { fingerprint(it).first })
+                            .append("  ").append(saved.name).append('\n')
+                    } finally { temp.delete() }
+                }
+                write("metadata.json", JSONObject().put("files", outputs).toString(2), "application/json")
+                write("source.json", JSONObject().put("url", safeSource(item.url)).put("captured",
+                    java.time.Instant.ofEpochMilli(item.created).toString()).toString(2), "application/json")
+                write("description.txt", meta.optString("description").ifBlank { meta.optString("title", base) }, "text/plain")
+                write("SHA256SUMS", checks.toString(), "application/octet-stream")
+            }
             check(!cancelled())
-            app.downloads.saved(item.id, staged, key)
+            app.downloads.saved(item.id, records.map { SavedFile(it.uri, it.name, it.type) }, key, records)
         } catch (e: Exception) {
-            staged.forEach { runCatching { delete(Uri.parse(it.uri)) } }
+            (staged + manifests).forEach { runCatching { delete(Uri.parse(it.uri)) } }
             throw e
         }
     }
 
-    private fun publish(file: File): SavedFile {
+    private fun mime(file: File): String = when (file.extension.lowercase()) {
+        "cbz" -> "application/vnd.comicbook+zip"
+        "mka" -> "audio/x-matroska"
+        "mkv" -> "video/x-matroska"
+        "ts" -> "video/mp2t"
+        "vtt" -> "text/vtt"
+        "srt" -> "application/x-subrip"
+        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+            ?: "application/octet-stream"
+    }
+
+    private fun publish(file: File, displayName: String, mime: String, folders: List<String>): SavedFile {
         check(!cancelled())
-        val mime = when (file.extension.lowercase()) {
-            "cbz" -> "application/vnd.comicbook+zip"
-            "mka" -> "audio/x-matroska"
-            "vtt" -> "text/vtt"
-            "srt" -> "application/x-subrip"
-            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
-                ?: "application/octet-stream"
-        }
-        val dir = documentDir
+        val dir = tree?.let { documentDirectory(it, folders) }
         val uri = checkNotNull(if (dir != null) {
-            DocumentsContract.createDocument(resolver, dir, mime, file.name)
+            DocumentsContract.createDocument(resolver, dir, mime, displayName)
         } else {
             resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, item.directory)
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Cove/" + folders.joinToString("/") { "$it" }.let { if (it.isBlank()) "" else "$it/" })
                 put(MediaStore.Downloads.IS_PENDING, 1)
             })
         })
@@ -102,7 +168,7 @@ class TransferListener(
                 check(resolver.update(uri, values, null, null) == 1)
             }
             val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: file.name
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: displayName
             return SavedFile(uri.toString(), name, mime)
         } catch (e: Exception) {
             runCatching { delete(uri) }
@@ -115,10 +181,10 @@ class TransferListener(
         else resolver.delete(uri, null, null)
     }
 
-    private fun documentDirectory(tree: Uri): Uri {
+    private fun documentDirectory(tree: Uri, folders: List<String>): Uri {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
-        return item.folders.fold(root) { parent, name -> documentDirectory(tree, parent, name) }
+        return folders.fold(root) { parent, name -> documentDirectory(tree, parent, name) }
     }
 
     private fun documentDirectory(tree: Uri, parent: Uri, name: String): Uri {
@@ -140,11 +206,11 @@ class TransferListener(
 class TransferRunner(private val app: CoveApp) {
     private val lock = Mutex()
 
-    suspend fun drain(unmetered: Boolean, current: (Long?) -> Unit = {}) {
+    suspend fun drain(unmetered: Boolean, schedule: Int = 0, current: (Long?) -> Unit = {}) {
         val job = currentCoroutineContext().job
         while (job.isActive) {
             val processed = lock.withLock {
-                val item = app.downloads.next(unmetered) ?: return@withLock false
+                val item = app.downloads.next(unmetered, schedule) ?: return@withLock false
                 current(item.id)
                 try {
                     val error = withContext(Dispatchers.IO) { perform(item) { job.isActive } }
@@ -155,6 +221,7 @@ class TransferRunner(private val app: CoveApp) {
                     }
                     app.downloads.transition(item.id, phase, if (phase == Phase.FAILED) error else "")
                     if (phase == Phase.COMPLETE) app.downloads.partialDirectory(item.id).deleteRecursively()
+                    if (phase == Phase.FAILED && schedule == 0) Maintenance.retryLater(app, item.id)
                 } catch (e: CancellationException) {
                     when {
                         app.downloads.find(item.id)?.phase == Phase.STOPPING ->
@@ -272,7 +339,7 @@ class DownloadService : Service() {
 
         fun retry(context: Context, ids: Set<Long>? = null) {
             val store = (context.applicationContext as CoveApp).downloads
-            start(context, store, store.retry(ids))
+            start(context, store, store.retry(ids, manual = true))
         }
 
         private fun start(context: Context, store: Downloads, items: List<Transfer>) {

@@ -52,6 +52,20 @@ class _TransportSplitter:
         self.audio = audio
         self.origin = None
         self.pending = b""
+        self.prefix = bytearray()
+
+    def _remember_prefix(self, data):
+        # The first mapped stream in our FFmpeg TS has PID 256. Keep leading
+        # tables and audio, even across reads. Discard a partial video GOP
+        # when capture started between random-access points.
+        if self.prefix is None:
+            return
+        if len(self.prefix) + len(data) > 1024 * 1024 or (not self.audio and any(
+                (data[i + 1] & 0x1f) == 1 and data[i + 2] == 0 for i in range(0, len(data), PACKET))):
+            self.prefix = None
+        else:
+            self.prefix.extend(data)
+
 
     def feed(self, chunk, final=False):
         data = self.pending + chunk
@@ -73,8 +87,10 @@ class _TransportSplitter:
             if stamp is None:
                 continue
             if self.origin is None:
-                # Joining a live stream may deliver a partial GOP first. Start
-                # at the first independently playable frame, with its tables.
+                self._remember_prefix(data[:pat])
+                if self.prefix:
+                    yield bytes(self.prefix)
+                self.prefix = None
                 start = pat
                 self.origin = stamp
             elapsed = (stamp - self.origin) % WRAP
@@ -84,7 +100,9 @@ class _TransportSplitter:
                 yield None  # finish the preceding part before writing this keyframe
                 start = pat
                 self.origin = stamp
-        if end > start and self.origin is not None:
+        if self.origin is None:
+            self._remember_prefix(data[:end])
+        elif end > start:
             yield data[start:end]
 
 
@@ -111,7 +129,7 @@ def split(chunks, ffmpeg, seconds, audio, poll):
     mapping = ["-map", "0:a:0"] if audio else ["-map", "0:v:0", "-map", "0:a:0?"]
     command = [ffmpeg, "-nostdin", "-v", "error", "-analyzeduration", "2000000",
                "-probesize", "2097152", "-i", "pipe:0", *mapping,
-               "-c", "copy", "-muxdelay", "0", "-mpegts_flags", "+resend_headers",
+               "-c", "copy", "-muxdelay", "0", "-mpegts_flags", "+resend_headers", "-mpegts_start_pid", "256",
                "-f", "mpegts", "pipe:1"]
     splitter = _TransportSplitter(seconds, audio)
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

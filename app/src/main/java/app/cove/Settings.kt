@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun Settings(
     engine: Engine, options: Options, theme: AppearanceSettings, change: (AppearanceSettings) -> Unit,
-    configure: () -> Unit, back: () -> Unit
+    configure: () -> Unit, back: () -> Unit, backup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showLicense by rememberSaveable { mutableStateOf(false) }
@@ -41,12 +41,14 @@ fun Settings(
     val providerEndpoint by engine.cyberdropEndpoint.collectAsStateWithLifecycle(engine.cyberdropCredentials().endpoint)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", back)
+        OptionRow(Icons.Outlined.Backup, "Backup and restore", "Verified ZIP, cloud folders and WebDAV", backup)
+        Spacer(Modifier.height(16.dp))
         SectionTitle("Download engines")
         Spacer(Modifier.height(12.dp))
         PythonEngine.entries.forEach { backend ->
             val state by engine.status(backend).collectAsStateWithLifecycle()
             LaunchedEffect(backend) { engine.manage(backend, "status") }
-            EnginePanel(backend.project, state) { engine.manage(backend, it) }
+            EnginePanel(if (backend == PythonEngine.STREAMLINK) "Streamlink" else backend.project, state) { engine.manage(backend, it) }
             Spacer(Modifier.height(12.dp))
         }
         OptionRow(Icons.Outlined.VideoLibrary, "FFmpeg " + BuildConfig.FFMPEG_VERSION,
@@ -54,8 +56,8 @@ fun Settings(
             { context.view("https://github.com/mattjamieson1983-lang/Cove/releases") })
         if (engine.hasAria2) OptionRow(Icons.Outlined.Speed, "aria2 1.37.0",
             "Parallel downloads · Configure in Download options", configure)
-        OptionRow(Icons.Outlined.VideoLibrary, "Streamlink ${BuildConfig.STREAMLINK_VERSION}",
-            "Bundled · Live streams and recordings") {
+        OptionRow(Icons.Outlined.VideoLibrary, "Streamlink sites",
+            "Live streams and recordings") {
             context.view("https://streamlink.github.io/plugins.html")
         }
         OptionRow(Icons.Outlined.FolderOpen, "Cyberdrop-DL library",
@@ -97,6 +99,8 @@ fun Settings(
                     Text("gallery-dl © Mike Fährmann and contributors. Distributed under the GNU GPL version 2.")
                     TextButton({ context.view("https://codeberg.org/mikf/gallery-dl") }) { Text("gallery-dl source") }
                     TextButton({ context.view("https://github.com/yt-dlp/yt-dlp") }) { Text("yt-dlp source and licenses") }
+                    TextButton({ context.view("https://github.com/srikanth-lingala/zip4j") }) { Text("Zip4j · Apache 2.0") }
+                    TextButton({ context.view("https://github.com/androidx/media") }) { Text("Media3 · Apache 2.0") }
                     Text("Streamlink is distributed under the BSD 2-Clause License.")
                     TextButton({ context.view("https://github.com/streamlink/streamlink/blob/8.7.0/LICENSE") }) {
                         Text("Streamlink license")
@@ -178,7 +182,7 @@ private fun CyberdropProviderDialog(engine: Engine, close: () -> Unit) {
 }
 
 @Composable
-private fun AppearanceSwitch(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true,
+fun AppearanceSwitch(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true,
     change: (Boolean) -> Unit
 ) {
     Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
@@ -264,8 +268,10 @@ fun <T> Choices(items: List<T>, current: T, title: (T) -> String, select: (T) ->
 @Composable
 fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = false,
     languages: List<String> = emptyList(), aria2Available: Boolean = false,
-    cyberdropConfigured: Boolean = false, save: (Options) -> Unit) {
+    cyberdropConfigured: Boolean = false, siteUrl: String? = null, save: (Options) -> Unit) {
     val context = LocalContext.current
+    val rules = (context.applicationContext as CoveApp).subscriptions
+    var siteOnly by rememberSaveable { mutableStateOf(siteUrl != null && rules.optionsFor(siteUrl) != null) }
     var media by rememberSaveable { mutableStateOf(options.media) }
     var backend by rememberSaveable { mutableStateOf(options.backend) }
     var maximum by rememberSaveable { mutableStateOf(options.limit.takeIf { it > 0 }?.toString().orEmpty()) }
@@ -277,6 +283,11 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
     var unmetered by rememberSaveable { mutableStateOf(options.unmetered) }
     var cbz by rememberSaveable { mutableStateOf(options.cbz) }
     var aria2 by rememberSaveable { mutableStateOf(options.aria2) }
+    var archiveMode by rememberSaveable { mutableStateOf(options.archiveMode) }
+    var deduplicate by rememberSaveable { mutableStateOf(options.deduplicate) }
+    var pattern by rememberSaveable { mutableStateOf(options.pattern) }
+    var folderPattern by rememberSaveable { mutableStateOf(options.folderPattern) }
+    var segment by rememberSaveable { mutableStateOf((options.segmentSeconds / 60).takeIf { it > 0 }?.toString().orEmpty()) }
     var recording by rememberSaveable { mutableStateOf(options.isRecording) }
     var recordMinutes by rememberSaveable {
         mutableStateOf((options.recordSeconds / 60).takeIf { it > 0 }?.toString().orEmpty())
@@ -298,6 +309,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
     val valid = useStreamlink || maximum.isEmpty() || (maximum.toIntOrNull() ?: 0) > 0
     val compatible = media != Media.IMAGES || (backend != Backend.VIDEO && !useStreamlink)
     val useYtDlp = (backend == Backend.AUTO || backend == Backend.VIDEO) && media != Media.IMAGES && !cbz
+    val validSegment = !useStreamlink || !recording || segment.isBlank() || (segment.toIntOrNull() ?: 0) in 1..360
     val validDuration = !useStreamlink || !recording || recordMinutes.isEmpty() ||
         (recordMinutes.toIntOrNull() ?: 0) in 1..MAX_RECORD_MINUTES
     val codes = subtitles.split(',').map(String::trim).filter(String::isNotEmpty)
@@ -362,6 +374,11 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
                 AppearanceSwitch("Record live stream", "Finish and save from the download details", recording) {
                     recording = it
                 }
+                if (recording) OutlinedTextField(segment, { segment = it.filter(Char::isDigit).take(3) },
+                    Modifier.fillMaxWidth(), label = { Text("Split every (minutes)") },
+                    singleLine = true, isError = !validSegment, shape = softCorners,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { Text("1–360 minutes per part, or blank for one file") })
                 if (recording) OutlinedTextField(recordMinutes, { value -> recordMinutes = value.filter { it in '0'..'9' }.take(3) },
                     Modifier.fillMaxWidth(), label = { Text("Recording length in minutes") },
                     placeholder = { Text("Until stopped") }, singleLine = true, isError = !validDuration,
@@ -379,6 +396,17 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = softCorners)
             }
             Spacer(Modifier.height(12.dp))
+            SectionTitle("Preservation")
+            if (siteUrl != null) AppearanceSwitch("Use only for " + Uri.parse(siteUrl).host,
+                "Remember these settings for this site. Turn off to return to global defaults.",siteOnly) { siteOnly = it }
+            AppearanceSwitch("Archive mode", "Keep source details, descriptions, original media and SHA-256 checksums in separate folders.", archiveMode) { archiveMode = it }
+            if (!archiveMode) AppearanceSwitch("Reuse identical files", "Reference verified copies across sites in this storage location.", deduplicate) { deduplicate = it }
+            OutlinedTextField(pattern, { pattern = it.take(100) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("File name template") }, placeholder = { Text("{name}") }, shape = softCorners)
+            OutlinedTextField(folderPattern, { folderPattern = it.take(100) }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Subfolder template") }, placeholder = { Text("{creator}/{date}") }, shape = softCorners)
+            Text("Use {name}, {creator}, {title}, {site}, {date} or {id}. Leave blank for defaults.", style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(16.dp))
             SectionTitle("Saving")
             OptionRow(Icons.Outlined.Folder, "Choose folder",
                 folderLabel(options.copy(destination = destination, bySite = bySite))) {
@@ -400,18 +428,23 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
             }
             Spacer(Modifier.height(24.dp))
             ActionButton("Save options", Icons.Rounded.Check, {
-                save(options.copy(media = media, limit = if (useStreamlink) 0 else maximum.toIntOrNull() ?: 0, bySite = bySite,
+                val result = options.copy(media = media, limit = if (useStreamlink) 0 else maximum.toIntOrNull() ?: 0, bySite = bySite,
                     backend = backend, destination = destination,
                     quality = if (useYtDlp || useStreamlink) quality else Quality.BEST,
                     subtitles = if (useYtDlp) codes.distinct().sorted().joinToString(",") else "",
                     skipExisting = skipExisting && !(useStreamlink && recording), unmetered = unmetered, cbz = cbz,
                     aria2 = aria2 && useYtDlp && aria2Available,
                     recording = useStreamlink && recording,
+                    segmentSeconds = if (useStreamlink && recording) (segment.toIntOrNull() ?: 0) * 60 else 0,
+                    archiveMode = archiveMode, deduplicate = deduplicate && !archiveMode,
+                    pattern = pattern.trim(), folderPattern = folderPattern.trim(),
                     recordSeconds = if (useStreamlink && recording) (recordMinutes.toIntOrNull() ?: 0) * 60 else 0,
                     stream = options.stream.takeIf {
                         (useYtDlp || useStreamlink) && backend == options.backend && media == options.media && quality == options.quality
-                    }))
-            }, valid && compatible && validLanguages && validDuration && (!useCyberdrop || cyberdropConfigured))
+                    })
+                if (siteUrl != null) rules.setRule(siteUrl, result.takeIf { siteOnly })
+                save(result)
+            }, valid && compatible && validLanguages && validDuration && validSegment && (!useCyberdrop || cyberdropConfigured))
             Spacer(Modifier.height(24.dp))
         }
     }

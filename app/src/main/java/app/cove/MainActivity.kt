@@ -141,8 +141,9 @@ internal fun appearanceColors(settings: AppearanceSettings, isDark: Boolean): Co
     )
 }
 
-private enum class Page { HOME, HISTORY, SETTINGS, SAVED }
+private enum class Page { HOME, HISTORY, LIBRARY, SUBSCRIPTIONS, SETTINGS, SAVED, BACKUPS }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) -> Unit) {
     val context = LocalContext.current
@@ -167,6 +168,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
     val providerEndpoint by app.engine.cyberdropEndpoint.collectAsStateWithLifecycle(app.engine.cyberdropCredentials().endpoint)
     val cyberdropConfigured = providerEndpoint.isNotEmpty()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var backupIds by rememberSaveable { mutableStateOf(longArrayOf()) }
     var link by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     var showOptions by rememberSaveable { mutableStateOf(false) }
@@ -186,7 +188,9 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    fun forLink(url: String) = app.subscriptions.optionsFor(url) ?: options
     val startDownload = start@{ url: String ->
+        val options = forLink(url)
         focus.clearFocus()
         if (options.backend == Backend.CYBERDROP && !cyberdropConfigured) {
             error = CYBERDROP_SETUP
@@ -217,6 +221,19 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         Unit
     }
 
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { source, key ->
+            when (key) {
+                "defaults" -> options = Options.read(source.getString(key, "{}")!!)
+                "theme", "wallpaperColors", "oledBlack" -> theme = AppearanceSettings(
+                    Appearance.valueOf(source.getString("theme", "System")!!),
+                    source.getBoolean("wallpaperColors", false), source.getBoolean("oledBlack", false))
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     LaunchedEffect(shared) {
         if (shared != null) {
             page = Page.HOME
@@ -232,14 +249,14 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         }
     }
     BackHandler(page != Page.HOME && !showOptions && !showBatch && !showLibrary && previewUrl == null && selection == null) {
-        page = Page.HOME
+        page = if (page == Page.BACKUPS) Page.LIBRARY else Page.HOME
     }
     MaterialTheme(colorScheme = appearanceColors(theme, isDark)) {
         Surface(Modifier.fillMaxSize(), color = colors.surface) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.widthIn(max = 600.dp).fillMaxSize().padding(horizontal = 22.dp)) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.widthIn(max = 700.dp).weight(1f).fillMaxWidth().padding(horizontal = 20.dp)) {
                     when (page) {
-                        Page.HOME -> Home(link, error, options, rows,
+                        Page.HOME -> Home(link, error, forLink(link), rows,
                             edit = { link = it; error = "" },
                             paste = {
                                 val pasted = clipboardLink()
@@ -262,22 +279,58 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                             download = { currentUrl()?.let(startDownload) })
                         Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it },
                             retryFailed = { DownloadService.retry(context) }, clearCancelled = { clearHistory(true) })
+                        Page.LIBRARY -> LibraryScreen(app, { page = Page.HOME }) {
+                            backupIds = it.toLongArray()
+                            page = Page.BACKUPS
+                        }
+                        Page.SUBSCRIPTIONS -> SubscriptionsScreen(app, link, forLink(link))
+                        Page.BACKUPS -> Backups(app, { page = Page.LIBRARY }, backupIds.toSet())
                         Page.SETTINGS -> Settings(app.engine, options, theme, {
                             theme = it
                             prefs.edit().putString("theme", it.mode.name)
                                 .putBoolean("wallpaperColors", it.wallpaperColors)
                                 .putBoolean("oledBlack", it.oledBlack).apply()
-                        }, { showOptions = true }, { page = Page.HOME })
+                        }, { showOptions = true }, { page = Page.HOME }, backup = {
+                            backupIds = longArrayOf()
+                            page = Page.BACKUPS
+                        })
                         Page.SAVED -> SavedScreen(bookmarks, { page = Page.HOME }, {
                             enqueue(listOf(it.url), it.options)
                             page = Page.HISTORY
                         }, { app.downloads.removeBookmark(it.id) })
                     }
                 }
+                if (page != Page.BACKUPS && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                    NavigationBar(containerColor = if (theme.oledBlack && isDark) colors.surface else colors.surfaceContainer,
+                        windowInsets = WindowInsets(0,0,0,0)) {
+                        val narrow = LocalConfiguration.current.screenWidthDp < 380
+                        val tabs = listOf(
+                            Triple(Page.HOME, "Home", Icons.Outlined.Home),
+                            Triple(Page.HISTORY, "Downloads", Icons.Outlined.Download),
+                            Triple(Page.LIBRARY, "Library", Icons.Outlined.Collections),
+                            Triple(Page.SUBSCRIPTIONS, "Subscriptions", Icons.Outlined.Subscriptions),
+                            Triple(Page.SETTINGS, "Settings", Icons.Outlined.Settings)
+                        )
+                        tabs.forEach { (target, label, icon) ->
+                            val current = target == page || (page == Page.SAVED && target == Page.HOME)
+                            NavigationBarItem(current, { focus.clearFocus(); page = target },
+                                icon = { Icon(icon, label) }, alwaysShowLabel = !narrow,
+                                label = { Text(when(target) {
+                                    Page.SUBSCRIPTIONS -> "Sources"
+                                    Page.HISTORY -> "Queue"
+                                    else -> label
+                                }, fontSize = 11.sp, maxLines = 1) })
+                        }
+                    }
+                }
             }
         }
-        if (showOptions) OptionsSheet(options, { showOptions = false }, aria2Available = app.engine.hasAria2,
-            cyberdropConfigured = cyberdropConfigured) {
+        if (showOptions) OptionsSheet(if (page == Page.HOME) forLink(link) else options, { showOptions = false }, aria2Available = app.engine.hasAria2,
+            cyberdropConfigured = cyberdropConfigured, siteUrl = if (page == Page.HOME) extractLink(link) else null) {
+            if (page == Page.HOME && app.subscriptions.optionsFor(link) != null) {
+                showOptions = false
+                return@OptionsSheet
+            }
             options = it
             prefs.edit().putString("defaults", it.json().toString()).apply()
             showOptions = false
@@ -296,7 +349,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
             val previewOptions = if (previewFromLibrary && options.backend != Backend.CYBERDROP) {
                 options.copy(media = Media.ALL, backend = Backend.CYBERDROP, quality = Quality.BEST, subtitles = "",
                     stream = null, selected = emptySet(), cbz = false, aria2 = false, recording = false, recordSeconds = 0)
-            } else options
+            } else if (previewFromLibrary) options else forLink(url)
             PreviewSheet(url, previewOptions, app.engine, { previewUrl = null }, download = {
                 enqueue(listOf(url), it)
                 link = ""

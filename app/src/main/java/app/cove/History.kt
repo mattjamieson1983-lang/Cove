@@ -1,5 +1,9 @@
 package app.cove
 
+import android.text.format.Formatter
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.text.format.DateUtils
@@ -90,7 +94,7 @@ fun EmptyHistory(filter: String? = null) {
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text(if (filter == null) "No downloads yet" else "No $filter downloads", fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            if (filter == null) Text("Your galleries will appear here.", color = colors.onSurfaceVariant,
+            if (filter == null) Text("Saved media will appear in your library.", color = colors.onSurfaceVariant,
                 fontSize = 14.sp, lineHeight = 19.sp)
         }
     }
@@ -110,7 +114,25 @@ private fun Thumbnail(uri: String, size: Dp = 54.dp) {
 }
 
 @Composable
-private fun Progress(item: Transfer) {
+private fun Progress(item: Transfer, chart: Boolean = false) {
+    val context = LocalContext.current
+    val speed = item.samples.takeLast(8).average().takeIf { it.isFinite() }?.toLong() ?: 0L
+    if (chart && item.samples.size > 1) {
+        val ink = colors.primary
+        Canvas(Modifier.fillMaxWidth().height(44.dp).padding(bottom = 6.dp)) {
+            val max = item.samples.max().coerceAtLeast(1)
+            val step = size.width / (item.samples.size - 1)
+            fun point(i: Int) = Offset(step * i, size.height * (1f - item.samples[i].toFloat() / max))
+            for (i in 1 until item.samples.size) drawLine(ink, point(i-1), point(i), 2.dp.toPx())
+        }
+    }
+    if (speed > 0 || item.bytes > 0) Text(buildList {
+        add(Formatter.formatShortFileSize(context,item.bytes))
+        if (speed > 0) {
+            add(Formatter.formatShortFileSize(context,speed) + "/s")
+            if (item.total > item.bytes) add(DateUtils.formatElapsedTime((item.total - item.bytes) / speed) + " left")
+        }
+    }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(bottom = 5.dp))
     val progress = item.fraction
     if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     else LinearProgressIndicator({ progress }, Modifier.fillMaxWidth())
@@ -123,7 +145,22 @@ fun TransferRow(item: Transfer, click: () -> Unit) {
         Phase.QUEUED, Phase.CANCELLED, Phase.STOPPING -> colors.onSurfaceVariant
         else -> colors.primary
     }
-    Row(Modifier.fillMaxWidth().clip(softCorners).clickable(onClick = click).padding(vertical = 12.dp),
+    val context = LocalContext.current
+    val open by rememberUpdatedState(click)
+    val latest by rememberUpdatedState(item)
+    val swipe = Modifier.pointerInput(item.id) {
+        var distance = 0f
+        detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+            if (distance < -80.dp.toPx()) open()
+            if (distance > 80.dp.toPx()) {
+                val entry = latest
+                if (entry.phase == Phase.CANCELLED || entry.phase == Phase.FAILED)
+                    DownloadService.retry(context, setOf(entry.id))
+                else open()
+            }
+        }) { change, amount -> change.consume(); distance += amount }
+    }
+    Row(Modifier.fillMaxWidth().clip(softCorners).then(swipe).clickable(onClick = click).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Thumbnail(item.cover)
         Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
@@ -181,7 +218,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                         color = colors.error, style = MaterialTheme.typography.bodyMedium)
                     if (item.phase == Phase.RUNNING) {
                         Spacer(Modifier.height(12.dp))
-                        Progress(item)
+                        Progress(item, chart = true)
                     }
                 }
                 Spacer(Modifier.height(18.dp))
@@ -189,7 +226,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                     if (item.options.isRecording && item.phase in listOf(Phase.RUNNING, Phase.FINISHING)) {
                         ActionButton(if (item.phase == Phase.FINISHING) "Saving recording…" else "Finish and save",
                             Icons.Rounded.Check, { downloads.finishRecording(item.id) }, item.phase == Phase.RUNNING)
-                        TextButton({ downloads.cancel(item.id) }, Modifier.fillMaxWidth()) { Text("Discard recording") }
+                        TextButton({ downloads.cancel(item.id) }, Modifier.fillMaxWidth()) { Text(if (item.count > 0 || item.options.segmentSeconds > 0) "Discard unfinished part" else "Discard recording") }
                     } else {
                         ActionButton(if (item.phase == Phase.STOPPING) "Stopping…" else "Cancel download",
                             Icons.Rounded.Close, { downloads.cancel(item.id) }, item.phase != Phase.STOPPING)

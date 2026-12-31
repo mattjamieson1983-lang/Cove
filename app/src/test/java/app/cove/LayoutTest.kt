@@ -69,6 +69,32 @@ class LayoutTest {
         })
     }
 
+    @Test fun library() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val task = app.downloads.add("https://gallery.example.org/landscape",Options())
+        app.downloads.saved(task.id,SavedFile("content://example/album", "Landscape.cbz","application/vnd.comicbook+zip"))
+        app.downloads.saved(task.id,SavedFile("content://example/music", "Soundscape.mka","audio/x-matroska"))
+        render(392,844,"library", content = {
+            Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) { LibraryScreen(app, {}) {} }
+        })
+    }
+
+    @Test fun subscriptions() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        app.subscriptions.add(Watch(0,"https://example.org/galleries/parks",SourceKind.PAGE,
+            Options(unmetered = true),24,true,false,true,0,false,"2 new · 0 changed · 8 saved"))
+        render(392,844,"subscriptions", content = {
+            Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) { SubscriptionsScreen(app, "", Options()) }
+        })
+    }
+
+    @Test fun backupScreen() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        render(392,844,"backup", content = {
+            Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) { Backups(app, {}) }
+        })
+    }
+
     @Test fun videoFormats() {
         val formats = listOf(
             PreviewFormat(StreamChoice("1080", StreamKind.VIDEO, "1920×1080"), "MP4", "H.264", "", 64_000_000, true, 60),

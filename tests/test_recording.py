@@ -110,6 +110,24 @@ class RecordingTests(unittest.TestCase):
         return {item["codec_name"]: int(item["nb_read_packets"])
                 for item in json.loads(result.stdout)["streams"]}
 
+    def test_preserves_leading_audio_when_tables_straddle_reads(self):
+        def packet(pid, payload=b""):
+            return (bytes([0x47, 0x40 | (pid >> 8), pid & 255, 0x10]) + payload).ljust(188, b"\0")
+        pat = packet(0)
+        tables = pat + packet(0x1000)
+        prefix = tables + packet(257)
+        keyframe = bytes([0x47, 0x41, 0, 0x30, 1, 0x40]) + bytes.fromhex(
+            "000001e000008080052100010001")
+        keyframe = keyframe.ljust(188, b"\0")
+        data = prefix + tables + keyframe + packet(256)
+        for width in (101, 188, 8192):
+            split = recording._TransportSplitter(2, False)
+            result = []
+            for i in range(0, len(data), width):
+                result.extend(split.feed(data[i:i+width]))
+            result.extend(split.feed(b"", final=True))
+            self.assertEqual(data, b"".join(result))
+
     def test_keyframe_parts_are_playable_and_keep_all_packets(self):
         self.assertEqual("", self.capture(BytesIO(self.sample), segmentSeconds=2))
         self.assertEqual(3, len(self.target.files))
