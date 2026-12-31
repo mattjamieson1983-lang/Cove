@@ -52,7 +52,7 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
     var detail by remember { mutableStateOf<Long?>(null) }
     var similar by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var limits by remember { mutableStateOf(false) }
     var dashboard by rememberSaveable { mutableStateOf(false) }

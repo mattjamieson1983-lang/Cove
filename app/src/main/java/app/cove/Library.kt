@@ -149,7 +149,11 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
     @Synchronized internal fun refresh(onlyNew: Boolean = false) {
         val previous = if (onlyNew) rows.value else emptyList()
         val latest = previous.firstOrNull()?.id ?: 0L
-        val incoming = db.rawQuery("""SELECT id,uri,name,type,size,sha,source,created,settings,metadata,health,checked
+        rows.value = readEntries(latest) + previous
+    }
+
+    private fun readEntries(latest: Long) =
+        db.rawQuery("""SELECT id,uri,name,type,size,sha,source,created,settings,metadata,health,checked
             FROM library WHERE id > ? ORDER BY id DESC""", arrayOf(latest.toString())).use { c ->
             buildList {
                 while (c.moveToNext()) add(LibraryEntry(c.getLong(0), c.getString(1), c.getString(2),
@@ -157,8 +161,6 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
                     c.getString(8), c.getString(9), c.getString(10), c.getLong(11)))
             }
         }
-        rows.value = incoming + previous
-    }
 
     private fun transaction(block: () -> Unit) {
         db.beginTransaction()
@@ -168,6 +170,29 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
 
     internal fun importLinked(items: List<LibraryEntry>) = transaction {
         items.forEach { insert(it) }
+    }
+
+    internal fun applyFolderReview(review: FolderReview, addNew: Boolean) = transaction {
+        // Check in the transaction, even if a background writer hasn't refreshed the UI yet.
+        if (readEntries(0) != review.before)
+            throw BackupIssue("Your library changed during review. Scan the folder again.")
+        for ((file, originals) in review.matches) {
+            require(Uri.parse(file.uri).scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
+            for (original in originals) {
+                require(original.sha256 == file.sha256 && original.size == file.size)
+                val updated = db.update("library", ContentValues().apply {
+                    put("uri",file.uri)
+                    put("checked",System.currentTimeMillis())
+                    put("health","Verified")
+                }, "id=? AND uri=? AND sha=? AND size=? AND health IN ('Missing','Unavailable')",
+                    arrayOf(original.id.toString(), original.uri, original.sha256, original.size.toString()))
+                if (updated != 1) throw BackupIssue("A library entry changed. Scan again.")
+            }
+        }
+        if (addNew) review.additions.forEach { file ->
+            require(Uri.parse(file.uri).scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
+            insert(file)
+        }
     }
 
     fun removeEntries(ids: Set<Long>) = transaction {
@@ -243,7 +268,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
                 if (cancelled()) break
                 values.put("health", state)
                 values.put("checked", System.currentTimeMillis())
-                db.update("library", values, "id=?", arrayOf(e.id.toString()))
+                db.update("library", values, "id=? AND uri=?", arrayOf(e.id.toString(),e.uri))
                 progress(i+1)
             }
         } finally { refresh() }

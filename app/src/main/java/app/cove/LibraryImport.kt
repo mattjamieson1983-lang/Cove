@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -23,6 +24,16 @@ import org.json.JSONObject
 
 private val allowedDocuments = setOf("html","htm","mht","mhtml","cbz","vtt","srt","mka","mkv","ts","webm")
 
+internal fun libraryMime(name: String, provided: String?): String {
+    if (!provided.isNullOrBlank() && provided != "application/octet-stream") return provided
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+}
+
+internal fun isLibraryDocument(name: String, type: String) =
+    type.substringBefore('/') in setOf("video","audio","image") ||
+        name.substringAfterLast('.').lowercase() in allowedDocuments
+
 internal fun linkDocument(app: CoveApp, uri: Uri, active: () -> Boolean): LibraryEntry {
     val resolver = app.contentResolver
     require(uri.scheme == "content")
@@ -30,9 +41,8 @@ internal fun linkDocument(app: CoveApp, uri: Uri, active: () -> Boolean): Librar
         check(it.moveToFirst())
         it.getString(0)
     } ?: error("Missing file name")
-    val type = resolver.getType(uri) ?: "application/octet-stream"
-    require(type.substringBefore('/') in setOf("video","audio","image") ||
-        name.substringAfterLast('.').lowercase() in allowedDocuments)
+    val type = libraryMime(name, resolver.getType(uri))
+    require(isLibraryDocument(name, type))
     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     val (hash, size) = checkNotNull(resolver.openInputStream(uri)).use { fingerprint(it) { !active() } }
     val now = System.currentTimeMillis()
@@ -43,6 +53,7 @@ internal fun linkDocument(app: CoveApp, uri: Uri, active: () -> Boolean): Librar
 @Composable
 internal fun LibraryImport(app: CoveApp, initial: String, close: () -> Unit) {
     var link by remember { mutableStateOf(initial) }
+    var folder by rememberSaveable { mutableStateOf(false) }
     var capturing by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -67,6 +78,10 @@ internal fun LibraryImport(app: CoveApp, initial: String, close: () -> Unit) {
             close()
         }
     }
+    if (folder) {
+        FolderRecoveryDialog(app, close)
+        return
+    }
     val url = extractLink(link)?.takeIf { it == link.trim() && it.startsWith("https://") }
     AlertDialog(onDismissRequest = { if (job == null) close() }, title = { Text("Add to library") },
         text = {
@@ -74,6 +89,9 @@ internal fun LibraryImport(app: CoveApp, initial: String, close: () -> Unit) {
                 if (job == null && capturing == null) {
                     OptionRow(Icons.Outlined.FolderOpen,"Link existing files","Images, videos, audio, CBZ and saved web pages") {
                         picker.launch(arrayOf("*/*"))
+                    }
+                    OptionRow(Icons.Outlined.FolderCopy, "Scan a folder", "Find moved files and link new media") {
+                        folder = true
                     }
                     Text("Linked files stay in their original folder. Include them in a backup to make a separate copy.",
                         style = MaterialTheme.typography.bodySmall)

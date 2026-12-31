@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,10 @@ internal class LibraryStats(rows: List<LibraryEntry>, today: LocalDate) {
 internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () -> Unit,
     review: () -> Unit, duplicates: () -> Unit, source: (String) -> Unit, settings: () -> Unit, backup: () -> Unit) {
     BackHandler(onBack = close)
+    var folder by rememberSaveable { mutableStateOf(false) }
+    var report by rememberSaveable { mutableStateOf(false) }
+    if (folder) FolderRecoveryDialog(app) { folder = false }
+    if (report) ReportDialog(app, rows) { report = false }
     val today = LocalDate.now()
     val stats = remember(rows, today) { LibraryStats(rows, today) }
     val limit = app.preferences().getLong("libraryLimit", 0L)
@@ -72,6 +77,9 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
             if (stats.issues > 0) FilledTonalButton(review) { Text("Review flagged files (${stats.issues})") }
             if (stats.last > 0) Text("Last file check · " + DateUtils.getRelativeTimeSpanString(stats.last),
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        if (rows.any { it.health == "Missing" || it.health == "Unavailable" }) {
+            OptionRow(Icons.Outlined.FolderOpen, "Find moved files", "Reconnect matching files by checksum") { folder = true }
         }
         SectionTitle("Storage")
         Text(bytes(stats.bytes) + (if (limit > 0) " of ${bytes(limit)}" else "") + " cataloged · ${bytes(app.filesDir.usableSpace)} free on device",
@@ -111,6 +119,8 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
             }
         }
         HorizontalDivider()
+        if (rows.isNotEmpty()) OptionRow(Icons.Outlined.Description, "Export file report",
+            "CSV or JSON with checksums and verification results") { report = true }
         OptionRow(Icons.Outlined.Storage,"Storage and checks","Library limit and daily verification",settings)
         OptionRow(Icons.Outlined.Backup,"Backup and restore",
             app.backupPreferences.getString("outcome",null) ?: "Full ZIP or incremental snapshots", backup)
