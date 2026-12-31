@@ -29,6 +29,14 @@ import javax.net.ssl.HttpsURLConnection
 
 data class RestoredMedia(val file: SavedFile, val metadata: JSONObject, val size: Long, val sha256: String)
 
+internal data class VerifiedZip(val files: Int, val bytes: Long, val includesState: Boolean)
+
+/** Verify the full stream without allocating storage for any of its media. */
+internal object VerificationSink : OutputStream() {
+    override fun write(b: Int) = Unit
+    override fun write(b: ByteArray, off: Int, len: Int) = Unit
+}
+
 internal class BackupSettings(
     val tree: String, val endpoint: String, val username: String, val secret: String,
     val password: String, val includeState: Boolean,
@@ -334,6 +342,24 @@ object BackupJobs {
         if (settings.incremental) app.restoreBackup(null, settings, active, status, remote)
         else if (local != null) app.openBackup(local).use(::restore)
         else DavTarget(settings, remote).read(::restore)
+    }
+
+    internal fun verifyZip(app: CoveApp, settings: BackupSettings, local: Uri?, remote: String,
+        active: () -> Boolean, status: (String) -> Unit) = exclusive {
+        require(!settings.incremental)
+        fun verify(input: InputStream): VerifiedZip {
+            var count = 0
+            var total = 0L
+            val archive = BackupArchive(settings.password, active) { i, n -> status("Checking file $i of $n") }
+            val state = archive.read(input) { _, length, _ ->
+                total = Math.addExact(total, length)
+                count++
+                VerificationSink
+            }
+            return VerifiedZip(count, total, state != null)
+        }
+        if (local != null) app.openBackup(local).use(::verify)
+        else DavTarget(settings, remote).read(::verify)
     }
 
     internal fun browse(app: CoveApp, settings: BackupSettings, snapshot: String,

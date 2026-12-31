@@ -125,6 +125,12 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             if (rows.isEmpty()) "This snapshot contains no media." else ""
                         }
                         "restoreSelected" -> BackupJobs.restoreSelected(app, settings, snapshot.trim(), selection, active, update)
+                        "verifyZip" -> {
+                            val summary = BackupJobs.verifyZip(app, settings, document, remoteName.trim(), active, update)
+                            val size = Formatter.formatShortFileSize(app, summary.bytes)
+                            val count = if (summary.files == 1) "1 file" else "${summary.files} files"
+                            "ZIP verified · $count · $size" + if (summary.includesState) " · App data included" else ""
+                        }
                         "verify" -> {
                             val count = BackupJobs.verify(app, settings, snapshot.trim(), active, update)
                             if (count == 1) "Snapshot verified · 1 unique media file" else "Snapshot verified · $count unique media files"
@@ -173,6 +179,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) launch("restore", uri)
+    }
+    val verifyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) launch("verifyZip", uri)
     }
     val leave: () -> Unit = { if (work == null) back() else confirm = "cancel" }
     BackHandler(enabled = work != null, onBack = leave)
@@ -280,7 +289,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             }
             if (scheduled) TextButton({ launch("disable") }) { Text("Turn off automatic backups") }
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            SectionTitle("Restore")
+            SectionTitle("Verify or restore")
             Text("Open a trusted Cove backup to add copies to Downloads/Cove/Restored. " +
                 "Use the archive passphrase above if encrypted.", color = colors.onSurfaceVariant)
             if (incremental) {
@@ -297,6 +306,10 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 }
             } else if (remote) OutlinedTextField(remoteName, { remoteName = it.take(180) },
                 Modifier.fillMaxWidth(), singleLine = true, label = { Text("Backup file name") })
+            if (!incremental) OutlinedButton({ confirm = "verifyZip" }, Modifier.fillMaxWidth(),
+                enabled = !remote || (ready && remoteName.isNotBlank())) {
+                Text(if (remote) "Verify WebDAV ZIP" else "Choose ZIP to verify")
+            }
             ActionButton(if (incremental) "Restore snapshot" else if (remote) "Restore from WebDAV" else "Choose ZIP to restore",
                 Icons.Rounded.Restore, { confirm = "restore" }, if (incremental) ready && snapshotName.matches(snapshot.trim())
                     else !remote || (endpoint.isNotBlank() && remoteName.isNotBlank()))
@@ -332,6 +345,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
             "disableSync" -> "Turn off daily sync?" to "Your library and shared files will stay in place."
+            "verifyZip" -> "Verify a full backup?" to
+                "Cove reads the entire ZIP and checks media and manifests without restoring files or settings. Cloud backups may use significant data."
             "verify" -> "Verify the entire snapshot?" to
                 "This reads all the backed-up media and checks the hashes. For remote backups it may use significant bandwidth."
             "repair" -> "Repair changed and missing files?" to
@@ -355,6 +370,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 confirm = ""
                 when {
                     action == "cancel" -> work?.cancel()
+                    action == "verifyZip" && !remote -> verifyPicker.launch(arrayOf("application/zip", "application/octet-stream"))
                     action == "restore" && !remote && !incremental -> filePicker.launch(arrayOf("application/zip", "application/octet-stream"))
                     else -> launch(action)
                 }

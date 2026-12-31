@@ -130,13 +130,9 @@ internal class IncrementalBackup(
     }
 
     fun verify(name: String): Int {
-        val sink = object : OutputStream() {
-            override fun write(b: Int) = Unit
-            override fun write(b: ByteArray, off: Int, len: Int) = Unit
-        }
         val items = index(name).first
         val distinct = items.distinctBy { Triple(it.blob, it.size, it.sha) }
-        readObjects(distinct) { _, _, _ -> sink }
+        readObjects(distinct) { _, _, _ -> VerificationSink }
         return distinct.size
     }
 

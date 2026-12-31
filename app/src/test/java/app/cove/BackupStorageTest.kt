@@ -42,6 +42,37 @@ class BackupStorageTest {
         return app to out
     }
 
+    @Test fun fullVerificationChecksContentsWithoutStagingMedia() {
+        val (app, out) = register()
+        val verified = BackupJobs.verifyZip(app, settings, input, "", { true }) {}
+        assertEquals(VerifiedZip(1, bytes.size.toLong(), false), verified)
+        assertTrue(app.library.entries.value.isEmpty())
+        assertEquals(0, out.size())
+        assertTrue(Shadows.shadowOf(app.contentResolver).deletedUris.isEmpty())
+    }
+
+    @Test fun verifyRejectsTruncatedZipWithoutWritingFiles() {
+        val (app, out) = register(truncated = true)
+        assertThrows(Exception::class.java) { BackupJobs.verifyZip(app, settings, input, "", { true }) {} }
+        assertTrue(app.library.entries.value.isEmpty())
+        assertEquals(0, out.size())
+        assertTrue(Shadows.shadowOf(app.contentResolver).deletedUris.isEmpty())
+    }
+
+    @Test fun verifyEncryptedAppDataNeverAppliesItAndRequiresCorrectPassword() {
+        val (app, out) = register()
+        val key = "not-a-real-key"
+        val blob = ByteArrayOutputStream()
+        BackupArchive(key).write(blob, emptyList(), JSONObject().put("settings", "fixture"))
+        Shadows.shadowOf(app.contentResolver).registerInputStreamSupplier(input) { blob.toByteArray().inputStream() }
+        fun verify(password: String) = BackupJobs.verifyZip(app,
+            BackupSettings("","","","",password,true),input,"",{true}) {}
+        assertThrows(Exception::class.java) { verify("wrong-password") }
+        assertEquals(VerifiedZip(0,0,true),verify(key))
+        assertEquals(0,out.size())
+        assertTrue(app.library.entries.value.isEmpty())
+    }
+
     @Test fun restoresAuthenticatedMediaToNewUri() {
         val (app, out) = register()
         BackupJobs.restore(app, settings, input, "", { true }) {}

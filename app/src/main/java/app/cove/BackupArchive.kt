@@ -177,7 +177,7 @@ internal class BackupArchive(
                     require(size >= 0 && SHA.matches(sha) && meta.getString("path") == path)
                     next(path)
                     val actual = createPending(meta, size, sha).use { transfer(zip, it, size) }
-                    if (actual != sha) throw BackupIssue("A restored file failed its SHA-256 check.")
+                    if (actual != sha) throw BackupIssue("A file in the backup failed its SHA-256 check.")
                     payload.append("$actual  $path\n")
                 }
                 require(document("manifest-sha256.txt", MAX_DOCUMENT, tags)
