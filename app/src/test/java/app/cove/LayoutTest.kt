@@ -141,6 +141,25 @@ class LayoutTest {
         })
     }
 
+    @Test fun checkHistoryScreen() {
+        val sha = fingerprint("lake".byteInputStream()).first
+        val observed = fingerprint("cliffs".byteInputStream()).first
+        val now = java.time.Instant.parse("2026-12-18T12:00:00Z").toEpochMilli()
+        val day = 86400000L
+        val entry = LibraryEntry(1,"content://sample/1","Evening at the lake.jpg","image/jpeg",
+            4736223,sha,"",now - 6*day,"{}","{}","Verified",now)
+        val events = listOf(
+            FileCheck("Repaired",now,now,1,null,null),
+            FileCheck("Changed",now - day,now - day,1,4362240,observed),
+            FileCheck("Verified",now - 6*day,now - 2*day,5,null,null))
+        render(360,760,"file-history",content = {
+            Column(Modifier.fillMaxSize().padding(24.dp)) {
+                PageHeader("File history") {}
+                CheckHistoryList(entry,events)
+            }
+        })
+    }
+
     @Test fun snapshotSelection() {
         val choices = listOf(
             SnapshotChoice(0, "Morning at Lake Louise.jpg", "", "S. Patel", "Banff", 4281735, "a"),

@@ -137,13 +137,16 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
     val entries = rows.asStateFlow()
     init { refresh() }
 
+    internal fun checkHistory(id: Long) = db.checkHistory(id)
+
     internal fun insert(e: LibraryEntry) {
-        db.insertOrThrow("library", null, ContentValues().apply {
+        val id = db.insertOrThrow("library", null, ContentValues().apply {
             put("uri", e.uri); put("name", e.name); put("type", e.type)
             put("source", e.source); put("created", e.created); put("settings", e.settings)
             put("size", e.size); put("sha", e.sha256); put("metadata", e.metadata)
             put("health", e.health); put("checked", e.checked)
         })
+        if (e.checked > 0) db.recordCheck(id, e.health, e.checked)
     }
 
     @Synchronized internal fun refresh(onlyNew: Boolean = false) {
@@ -180,13 +183,15 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
             require(Uri.parse(file.uri).scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
             for (original in originals) {
                 require(original.sha256 == file.sha256 && original.size == file.size)
+                val now = System.currentTimeMillis()
                 val updated = db.update("library", ContentValues().apply {
                     put("uri",file.uri)
-                    put("checked",System.currentTimeMillis())
+                    put("checked",now)
                     put("health","Verified")
                 }, "id=? AND uri=? AND sha=? AND size=? AND health IN ('Missing','Unavailable')",
                     arrayOf(original.id.toString(), original.uri, original.sha256, original.size.toString()))
                 if (updated != 1) throw BackupIssue("A library entry changed. Scan again.")
+                db.recordCheck(original.id, "Reconnected", now)
             }
         }
         if (addNew) review.additions.forEach { file ->
@@ -206,13 +211,15 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
                 require(Uri.parse(item.file.uri).scheme == "content")
                 for (entry in targets.getValue(item.sha256)) {
                     require(entry.size == item.size && entry.sha256 == item.sha256 && entry.sha256.isNotEmpty())
+                    val now = System.currentTimeMillis()
                     val updated = db.update("library", ContentValues().apply {
                         put("uri", item.file.uri)
                         put("health", "Verified")
-                        put("checked", System.currentTimeMillis())
+                        put("checked", now)
                     }, "id=? AND uri=? AND sha=? AND health IN ('Changed','Missing')",
                         arrayOf(entry.id.toString(), entry.uri, item.sha256))
                     check(updated == 1) { "The item changed during repair." }
+                    db.recordCheck(entry.id, "Repaired", now)
                     count++
                 }
             }
@@ -254,10 +261,13 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
             for ((i,e) in items.withIndex()) {
                 if (cancelled()) break
                 val values = ContentValues()
+                var observed: Pair<String, Long>? = null
                 val state = try {
                     val uri = Uri.parse(e.uri)
                     require(uri.scheme == "content")
-                    val (digest, length) = checkNotNull(context.contentResolver.openInputStream(uri)).use { fingerprint(it, cancelled) }
+                    val measurement = checkNotNull(context.contentResolver.openInputStream(uri)).use { fingerprint(it, cancelled) }
+                    observed = measurement
+                    val (digest, length) = measurement
                     if (e.sha256.isBlank()) {
                         values.put("sha", digest)
                         values.put("size", length)
@@ -266,9 +276,19 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
                 } catch (_: java.io.FileNotFoundException) { "Missing" }
                 catch (_: Exception) { "Unavailable" }
                 if (cancelled()) break
+                val now = System.currentTimeMillis()
                 values.put("health", state)
-                values.put("checked", System.currentTimeMillis())
-                db.update("library", values, "id=? AND uri=?", arrayOf(e.id.toString(),e.uri))
+                values.put("checked", now)
+                db.beginTransaction()
+                try {
+                    val updated = db.update("library", values, "id=? AND uri=? AND sha=? AND checked=?",
+                        arrayOf(e.id.toString(), e.uri, e.sha256, e.checked.toString()))
+                    if (updated == 1) {
+                        db.recordCheck(e.id, if (state == "Verified" && e.sha256.isBlank()) "Baseline" else state,
+                            now, observed)
+                    }
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
                 progress(i+1)
             }
         } finally { refresh() }

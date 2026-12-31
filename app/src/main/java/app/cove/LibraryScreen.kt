@@ -197,14 +197,16 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
                     }
                     Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 5.dp))
-                    Text("${e.host} · ${Formatter.formatShortFileSize(context, e.size)}",
+                    val origin = e.host.ifBlank { e.collection }
+                    Text(listOf(origin, Formatter.formatShortFileSize(context, e.size))
+                        .filter { it.isNotBlank() }.joinToString(" · "),
                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
             }
         }
     }
     val entry = rows.firstOrNull { it.id == detail }
-    if (entry != null) MediaDetails(entry, loader, { detail = null }, {
+    if (entry != null) MediaDetails(app.library, entry, loader, { detail = null }, {
         scope.launch(Dispatchers.IO) { app.library.edit(setOf(entry.id), favorite = !entry.favorite) }
     }, {
         selected = setOf(entry.id); editing = true; detail = null
@@ -268,10 +270,12 @@ private fun LibrarySettings(app: CoveApp, rows: List<LibraryEntry>, close: () ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaDetails(e: LibraryEntry, loader: ImageLoader, close: () -> Unit, favorite: () -> Unit,
+private fun MediaDetails(library: Library, e: LibraryEntry, loader: ImageLoader, close: () -> Unit, favorite: () -> Unit,
     edit: () -> Unit, similar: () -> Unit, verify: () -> Unit) {
     val context = LocalContext.current
     val meta = remember(e) { e.json() }
+    var checks by remember(e.id) { mutableStateOf(false) }
+    if (checks) CheckHistoryDialog(library, e) { checks = false }
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -294,6 +298,7 @@ private fun MediaDetails(e: LibraryEntry, loader: ImageLoader, close: () -> Unit
             }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             Text(e.health + if (e.checked > 0) " · ${day(e.checked)}" else "",
                 color = if (e.damaged) colors.error else colors.primary)
+            TextButton({ checks = true }) { Text("File history") }
             if (e.sha256.isNotEmpty()) androidx.compose.foundation.text.selection.SelectionContainer {
                 Text("SHA-256  ${e.sha256}", style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.horizontalScroll(rememberScrollState())) {

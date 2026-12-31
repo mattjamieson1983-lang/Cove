@@ -99,7 +99,8 @@ internal fun FolderRecoveryDialog(app: CoveApp, close: () -> Unit) {
 @Composable
 internal fun FolderSummary(plan: FolderReview, include: Boolean, toggle: (Boolean) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    Text("${plan.reconnectCount} entries to reconnect", style = MaterialTheme.typography.titleMedium)
+    Text(if (plan.reconnectCount == 1) "1 entry to reconnect" else "${plan.reconnectCount} entries to reconnect",
+        style = MaterialTheme.typography.titleMedium)
     if (plan.matches.isNotEmpty()) {
         Text("Exact matches keep their original names, tags and favourites.", style = MaterialTheme.typography.bodySmall)
         for ((file, originals) in plan.matches.take(3)) {
@@ -108,7 +109,8 @@ internal fun FolderSummary(plan: FolderReview, include: Boolean, toggle: (Boolea
         if (plan.matches.size > 3) Text("+ ${plan.matches.size-3} more")
     }
     if (plan.additions.isNotEmpty()) {
-        AppearanceSwitch("Link new files", "${plan.additions.size} files · ${Formatter.formatShortFileSize(context,plan.additionalBytes)}",
+        val files = if (plan.additions.size == 1) "1 file" else "${plan.additions.size} files"
+        AppearanceSwitch("Link new files", "$files · ${Formatter.formatShortFileSize(context,plan.additionalBytes)}",
             include, change = toggle)
         Text(plan.additions.take(3).joinToString(" · ") { it.name }, style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)

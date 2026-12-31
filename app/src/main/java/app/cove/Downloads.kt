@@ -185,7 +185,7 @@ private fun parseLink(match: String): String? {
     }.getOrNull()
 }
 
-private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads.db", null, 5) {
+private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads.db", null, 6) {
     override fun onConfigure(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE transfers(
@@ -199,6 +199,7 @@ private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads
         createLibraryTables(db)
         createTransferItems(db)
         createCatalog(db)
+        db.createCheckHistory()
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
@@ -217,6 +218,7 @@ private class HistoryDb(context: Context) : SQLiteOpenHelper(context, "downloads
                 SELECT f.uri, f.name, f.type, t.url, t.created, COALESCE(t.settings,'{}')
                 FROM files f JOIN transfers t ON t.id=f.task""")
         }
+        if (oldVersion < 6) db.createCheckHistory()
     }
 
     private fun createCatalog(db: SQLiteDatabase) {

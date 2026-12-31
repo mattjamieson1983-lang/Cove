@@ -43,7 +43,7 @@ internal fun ReportDialog(app: CoveApp, rows: List<LibraryEntry>, close: () -> U
                         writeLibraryReport(it, selection, kind, extra) { writer.isActive }
                     }
                 }
-                app.message("Exported ${selection.size} entries")
+                app.message(if (selection.size == 1) "Exported 1 entry" else "Exported ${selection.size} entries")
                 close()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -59,7 +59,8 @@ internal fun ReportDialog(app: CoveApp, rows: List<LibraryEntry>, close: () -> U
     AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("Export file report") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${selected.size} entries · file names, types, sizes, original SHA-256 values and latest check results")
+                val count = if (selected.size == 1) "1 entry" else "${selected.size} entries"
+                Text("$count · file names, types, sizes, original SHA-256 values and latest check results")
                 if (saving) LinearProgressIndicator(Modifier.fillMaxWidth()) else {
                     Choices(ReportFormat.entries, format, { it.label }) { format = it }
                     AppearanceSwitch("Only flagged files", "Changed, missing or unavailable", flagged) { flagged = it }
