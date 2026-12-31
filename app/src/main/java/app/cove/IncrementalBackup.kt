@@ -14,11 +14,13 @@ internal interface BackupFolder {
     fun size(name: String): Long?
     fun snapshots(): List<String>
     fun syncBatches(): List<String>
+    /** A fresh, complete listing with -1 for unknown sizes. */
+    fun inventory(): Map<String, Long>
 }
 
 internal val snapshotName = Regex("""cove-snapshot-\d{8}-\d{6}-[0-9a-f]{8}\.zip""")
 internal val syncBatchName = Regex("""cove-sync-[0-9a-f]{32}\.zip""")
-private val blobName = Regex("""cove-media-[0-9a-f]{32}\.zip""")
+internal val blobName = Regex("""cove-media-[0-9a-f]{32}\.zip""")
 private val shaPattern = Regex("[0-9a-f]{64}")
 internal data class SnapshotResult(val name: String, val uploaded: Int, val reused: Int)
 private data class Blob(val name: String, val bytes: Long)
@@ -139,6 +141,43 @@ internal class IncrementalBackup(
     fun browse(name: String): List<SnapshotChoice> = index(name).first.mapIndexed { i, row ->
         checkActive()
         row.choice(i)
+    }
+
+    /** Read all indexes, including sync batches. An unreadable index could still
+     * reference any object, so never return a partial result. No media is opened. */
+    fun reviewStorage(): StorageReview {
+        checkActive()
+        status("Listing backup folder…")
+        val before = folder.inventory()
+        val snapshots = before.keys.filter(snapshotName::matches)
+        val batches = before.keys.filter(syncBatchName::matches)
+        val indexes = snapshots + batches
+        if (indexes.isEmpty()) throw BackupIssue("No snapshot or sync records found. Check the folder.")
+        if (indexes.size > 5_000) throw BackupIssue("Too many records to review at once.")
+        val referenced = mutableMapOf<String, StoredMediaInfo>()
+        var references = 0L
+        indexes.forEachIndexed { i, name ->
+            checkActive()
+            status("Reading record ${i + 1} of ${indexes.size}")
+            val rows = try { index(name).first } catch (failure: Exception) {
+                checkActive()
+                throw BackupIssue("Couldn’t read every record. Check the folder and use the same passphrase for all its backups and sync records.")
+            }
+            for (row in rows) {
+                checkActive()
+                val descriptor = StoredMediaInfo(row.blob.bytes,row.size,row.sha)
+                val previous = referenced.put(row.blob.name,descriptor)
+                if (previous != null && previous != descriptor)
+                    throw BackupIssue("Records disagree about a media file. Verify the affected backups.")
+                references++
+                if (referenced.size > 100_000) throw BackupIssue("Too many files to review at once.")
+            }
+        }
+        checkActive()
+        status("Checking for changes…")
+        if (folder.inventory() != before) throw BackupIssue("The folder changed during review. Wait for transfers to finish and try again.")
+        checkActive()
+        return storageReview(before.filterKeys(blobName::matches),referenced,references,snapshots.size,batches.size)
     }
 
     /** Identify selected rows by position AND content. Different metadata can share the same bytes.

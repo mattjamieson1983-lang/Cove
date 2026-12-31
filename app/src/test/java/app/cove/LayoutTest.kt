@@ -141,6 +141,37 @@ class LayoutTest {
         })
     }
 
+    @Test fun allEngineUpdates() {
+        val states = listOf(EngineState("1.32.23","1.32.23",message = "You have the latest version."),
+            EngineState("2026.12.12","2026.12.12",message = "You have the latest version."),
+            EngineState("8.7.0","8.7.0",message = "You have the latest version."))
+        val update = UpdateScreenState(PythonEngine.entries.zip(states).toMap(), UpdateAllState(current = 3))
+        render(360,820,"engine-updates",content = {
+            Column(Modifier.fillMaxSize().padding(18.dp)) {
+                SectionTitle("Download engines")
+                Spacer(Modifier.height(12.dp))
+                UpdateAllButton(update,{}) {}
+                update.engines.forEach { (engine, status) ->
+                    Spacer(Modifier.height(12.dp))
+                    EnginePanel(engine.displayName,status) {}
+                }
+            }
+        })
+    }
+
+    @Test fun backupStorageReview() {
+        val items = listOf(
+            StorageItem("cove-media-46a0584b36114ec6b8130cead4c924c5.zip",null,StorageFinding.MISSING),
+            StorageItem("cove-media-a586c84000044193888d58cb9a6ec49f.zip",3_200_000,StorageFinding.EXTRA))
+        val report = StorageReview(8,4,380,104,426_000_000,0,items)
+        render(392,844,"backup-storage",content = {
+            Column(Modifier.fillMaxSize().padding(24.dp)) {
+                PageHeader("Backup storage") {}
+                StorageReviewContents(report)
+            }
+        })
+    }
+
     @Test fun checkHistoryScreen() {
         val sha = fingerprint("lake".byteInputStream()).first
         val observed = fingerprint("cliffs".byteInputStream()).first

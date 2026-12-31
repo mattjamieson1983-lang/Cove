@@ -61,6 +61,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var choosing by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf(emptyList<SnapshotChoice>()) }
+    var storage by remember { mutableStateOf<StorageReview?>(null) }
     var remoteName by remember { mutableStateOf(prefs.getString("lastRemote", "").orEmpty()) }
     var scheduled by remember { mutableStateOf(prefs.contains("schedule")) }
     var status by remember { mutableStateOf("") }
@@ -97,6 +98,13 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 val update: (String) -> Unit = { text -> status = text }
                 status = withContext(Dispatchers.IO) {
                     when (action) {
+                        "reviewStorage" -> {
+                            val report = BackupJobs.exclusive {
+                                IncrementalBackup(settings.folder(app),settings.password,active,update).reviewStorage()
+                            }
+                            withContext(Dispatchers.Main) { storage = report }
+                            ""
+                        }
                         "retryBackup", "retrySync" -> {
                             val task = if (action == "retrySync") DailyTask.SYNC else DailyTask.BACKUP
                             if (!prefs.contains(task.key)) throw BackupIssue("This schedule was turned off.")
@@ -259,6 +267,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             ActionButton("Review changes", Icons.Rounded.Sync, { launch("previewSync") }, canSync)
             Text("Checks local files and reads encrypted lists before transferring media. Existing tags and favourites stay local.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            OutlinedButton({ confirm = "reviewStorage" }, Modifier.fillMaxWidth(), enabled = ready && password.length >= 12) {
+                Text("Review backup storage")
+            }
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
             SectionTitle("Daily sync")
             Text("Sync new files while charging on an unmetered network. Your backup schedule stays separate.",
@@ -304,6 +315,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 "Use the archive passphrase above if encrypted.", color = colors.onSurfaceVariant)
             if (incremental) {
                 OutlinedButton({ launch("list") }, Modifier.fillMaxWidth(), enabled = ready) { Text("Browse snapshots") }
+                OutlinedButton({ confirm = "reviewStorage" }, Modifier.fillMaxWidth(), enabled = ready) {
+                    Text("Review backup storage")
+                }
                 OutlinedTextField(snapshot, { snapshot = it.take(120) }, Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Snapshot file name") })
                 OutlinedButton({ launch("browse") }, Modifier.fillMaxWidth(),
@@ -327,6 +341,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Spacer(Modifier.height(20.dp))
     }
 
+    if (work == null) storage?.let { result -> StorageReviewDialog(result) { storage = null } }
     if (work == null) plan?.let { reviewed ->
         AlertDialog(onDismissRequest = { plan = null },
             title = { Text(if (scheduleAfterReview) "Enable daily sync?" else "Review changes") },
@@ -354,6 +369,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         } }, confirmButton = { TextButton({ choosing = false }) { Text("Close") } })
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
+            "reviewStorage" -> "Review backup storage?" to
+                "Cove will read all snapshot and sync records in this folder. They must share a passphrase. A remote review can use data. No files are added, changed or removed."
             "retryBackup" -> "Retry daily backup?" to
                 "Use the saved schedule now, including any automatic repairs. This can transfer files on your current network."
             "retrySync" -> "Retry daily sync?" to

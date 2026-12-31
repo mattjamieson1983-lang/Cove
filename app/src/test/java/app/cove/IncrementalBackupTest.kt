@@ -31,6 +31,7 @@ class IncrementalBackupTest {
         override fun size(name: String) = storage[name]?.size?.toLong()
         override fun snapshots() = storage.keys.filter { snapshotName.matches(it) }
         override fun syncBatches() = storage.keys.filter { syncBatchName.matches(it) }
+        override fun inventory() = storage.filterKeys(::isStorageRecord).mapValues { it.value.size.toLong() }
         fun objects() = storage.keys.filter { it.startsWith("cove-media-") }
     }
 
@@ -49,6 +50,75 @@ class IncrementalBackupTest {
 
     private fun entry(id: Long, item: BackupItem) = LibraryEntry(id, "content://local/$id",
         item.metadata.getString("name"),"image/jpeg",item.size,item.sha256,"",123,"{}","{}","Verified")
+
+    @Test fun storageReviewCountsReferencesAcrossSnapshotsAndSyncWithoutReadingMedia() {
+        val a = item("a.jpg","same")
+        val first = vault.save(listOf(a,a),null,null)
+        vault.save(listOf(a),null,first.name)
+        vault.save(listOf(a),null,null,sync = true)
+        val stray = "cove-media-" + "1".repeat(32) + ".zip"
+        folder.storage[stray] = byteArrayOf(1,2,3)
+        val original = folder.storage.toMap()
+        val guarded = object : BackupFolder by folder {
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                check(!blobName.matches(name))
+                folder.read(name,consume)
+            }
+            override fun put(name: String, write: (OutputStream) -> Unit) = error("Read only")
+        }
+        val report = IncrementalBackup(guarded,secret,{true}) {}.reviewStorage()
+        assertEquals(2,report.snapshots)
+        assertEquals(1,report.batches)
+        assertEquals(4L,report.references)
+        assertEquals(3,report.objects)
+        assertEquals(1,report.additional)
+        assertEquals(1,report.copies)
+        assertEquals(0,report.broken)
+        assertEquals(stray,report.issues.single { it.kind == StorageFinding.EXTRA }.name)
+        assertEquals(folder.objects().sumOf { folder.storage.getValue(it).size.toLong() },report.knownBytes)
+        assertEquals(original,folder.storage)
+    }
+
+    @Test fun missingAndTruncatedObjectsAreReportedSeparatelyFromUnlistedOnes() {
+        vault.save(listOf(item("a.jpg","one"),item("b.jpg","two")),null,null)
+        val (a,b) = folder.objects()
+        folder.storage.remove(a)
+        folder.storage[b] = byteArrayOf(1)
+        val report = vault.reviewStorage()
+        assertEquals(2,report.broken)
+        assertEquals(0,report.additional)
+        assertEquals(listOf(StorageFinding.MISSING,StorageFinding.SIZE),report.issues.map { it.kind })
+        assertEquals(1L,report.knownBytes)
+    }
+
+    @Test fun storageReviewRejectsChangingIncompleteOrUnreadableCatalogs() {
+        assertThrows(BackupIssue::class.java) { vault.reviewStorage() }
+        val index = vault.save(listOf(item("lake.jpg","content")),null,null)
+        val changing = object : BackupFolder by folder {
+            var pass = 0
+            override fun inventory() = if (pass++ == 0) folder.inventory() else emptyMap()
+        }
+        assertThrows(BackupIssue::class.java) { IncrementalBackup(changing,secret,{true}) {}.reviewStorage() }
+        assertThrows(InterruptedIOException::class.java) { IncrementalBackup(folder,secret,{false}) {}.reviewStorage() }
+        assertThrows(BackupIssue::class.java) { IncrementalBackup(folder,"wrong-key-value",{true}) {}.reviewStorage() }
+        folder.storage[index.name] = byteArrayOf(1)
+        assertThrows(BackupIssue::class.java) { vault.reviewStorage() }
+    }
+
+    @Test fun parseWebDavListingPreservesUnknownSizesAndRejectsAmbiguousRecords() {
+        val name = "cove-media-" + "b".repeat(32) + ".zip"
+        val syncName = "cove-sync-" + "a".repeat(32) + ".zip"
+        fun response(file: String, bytes: String) = """<d:response><d:href>/cove/$file</d:href>
+            <d:propstat><d:prop><d:getcontentlength>$bytes</d:getcontentlength></d:prop>
+            <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"""
+        fun xml(body: String) = """<d:multistatus xmlns:d="DAV:">$body</d:multistatus>"""
+        val body = response(name,"50") + response(syncName,"") + response("readme.txt","19")
+        assertEquals(mapOf(name to 50L,syncName to -1L),parseStorageListing(xml(body)))
+        assertThrows(BackupIssue::class.java) { parseStorageListing(xml(body + body)) }
+        assertThrows(BackupIssue::class.java) { parseStorageListing(xml(body.replace("200 OK","403 Forbidden"))) }
+        assertThrows(BackupIssue::class.java) { parseStorageListing(xml(response("cove-sync-invalid.zip","123"))) }
+        assertThrows(Exception::class.java) { parseStorageListing("<!DOCTYPE xml>"+xml(body)) }
+    }
 
     @Test fun twoDevicesExchangeNewMediaAndKeepBothVersionsOnce() {
         val app = RuntimeEnvironment.getApplication() as CoveApp

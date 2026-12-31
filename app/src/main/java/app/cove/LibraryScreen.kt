@@ -63,7 +63,6 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
         add(VideoFrameDecoder.Factory())
     }.build() }
     DisposableEffect(loader) { onDispose { loader.shutdown() } }
-    val copies = remember(rows) { rows.filter { it.sha256.isNotEmpty() }.groupingBy { it.sha256 }.eachCount() }
     val used = remember(rows) { rows.storageBytes() }
     val damaged = remember(rows) { rows.count { it.damaged } }
     val active = remember(rows, selected) { rows.filter { it.id in selected } }
@@ -73,6 +72,8 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
         val reference = similar
         val catalog = rows
         value = withContext(Dispatchers.Default) {
+            val matchingIds = if (mode == LibraryFilter.DUPLICATE)
+                duplicateGroups(catalog).flatMap { it.files }.mapTo(hashSetOf()) { it.id } else emptySet()
             if (search.isBlank() && reference == null && mode == LibraryFilter.ALL) catalog else catalog.filter { e ->
                 ensureActive()
                 (search.isBlank() || e.matches(search)) && (reference?.let { hash ->
@@ -84,7 +85,7 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
                     LibraryFilter.IMAGE -> e.type.startsWith("image/")
                     LibraryFilter.VIDEO -> e.type.startsWith("video/")
                     LibraryFilter.AUDIO -> e.type.startsWith("audio/")
-                    LibraryFilter.DUPLICATE -> (copies[e.sha256] ?: 0) > 1
+                    LibraryFilter.DUPLICATE -> e.id in matchingIds
                     LibraryFilter.RECORDINGS -> e.recording
                 }
             }

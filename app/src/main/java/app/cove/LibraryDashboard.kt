@@ -30,8 +30,8 @@ internal class LibraryStats(rows: List<LibraryEntry>, today: LocalDate) {
     val last = rows.maxOfOrNull { it.checked } ?: 0L
     private val unique = rows.distinctBy { it.uri }
     val bytes = unique.sumOf { it.size }
-    val duplicateBytes = unique.filter { it.sha256.isNotBlank() && !it.damaged }.groupBy { it.sha256 }
-        .values.sumOf { it.first().size * (it.size - 1) }
+    val groups = duplicateGroups(rows)
+    val duplicateBytes = groups.sumOf { it.extraBytes }
     val types = unique.groupBy {
         when (it.type.substringBefore('/')) {
             "image" -> "Photos"
@@ -51,16 +51,18 @@ internal class LibraryStats(rows: List<LibraryEntry>, today: LocalDate) {
 
 @Composable
 internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () -> Unit,
-    review: () -> Unit, duplicates: () -> Unit, source: (String) -> Unit, settings: () -> Unit, backup: () -> Unit) {
+    review: () -> Unit, duplicates: () -> Unit, search: (String) -> Unit, settings: () -> Unit, backup: () -> Unit) {
     BackHandler(onBack = close)
     var folder by rememberSaveable { mutableStateOf(false) }
     var report by rememberSaveable { mutableStateOf(false) }
     var archive by rememberSaveable { mutableStateOf(false) }
+    var copies by rememberSaveable { mutableStateOf(false) }
     if (folder) FolderRecoveryDialog(app) { folder = false }
     if (report) ReportDialog(app, rows) { report = false }
     if (archive) ArchiveCheckDialog(app) { archive = false }
     val today = LocalDate.now()
     val stats = remember(rows, today) { LibraryStats(rows, today) }
+    if (copies) DuplicateGroupsDialog(stats.groups, duplicates, search) { copies = false }
     val limit = app.preferences().getLong("libraryLimit", 0L)
     fun bytes(count: Long) = Formatter.formatShortFileSize(app, count)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
@@ -95,8 +97,9 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
                 LinearProgressIndicator({ size.toFloat() / stats.bytes.coerceAtLeast(1) }, Modifier.fillMaxWidth())
             }
         }
-        if (stats.duplicateBytes > 0) TextButton(duplicates) {
-            Text("Review ${bytes(stats.duplicateBytes)} in duplicate copies")
+        if (stats.groups.isNotEmpty()) TextButton({ copies = true }) {
+            Text(if (stats.duplicateBytes > 0) "Review ${bytes(stats.duplicateBytes)} in duplicate copies"
+                else "Review shared file references")
         }
         HorizontalDivider()
         SectionTitle("Added in the last 7 days")
@@ -117,7 +120,7 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
         }
         if (stats.sources.isNotEmpty()) SectionTitle("Top sources")
         stats.sources.forEach { (name, count) ->
-            Row(Modifier.fillMaxWidth().clickable { source(name) }.padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { search(name) }.padding(vertical = 4.dp)) {
                 Text(name,Modifier.weight(1f)); Text(count.toString(),color = colors.primary)
             }
         }

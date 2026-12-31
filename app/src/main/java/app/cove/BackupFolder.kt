@@ -25,11 +25,14 @@ private class TreeFolder(context: Context, private val tree: Uri) : BackupFolder
     private val resolver = context.contentResolver
     private val root = DocumentsContract.getTreeDocumentId(tree)
     private val dir = DocumentsContract.buildDocumentUriUsingTree(tree, root)
-    private val documents by lazy {
+    private val documents by lazy { listDocuments() }
+    private fun listDocuments(): MutableMap<String,Pair<Uri,Long>> {
         val query = DocumentsContract.buildChildDocumentsUriUsingTree(tree, root)
         val fields = arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_SIZE)
         val entries = mutableMapOf<String, Pair<Uri, Long>>()
         checkNotNull(resolver.query(query, fields, null, null, null)).use { c ->
+            if (c.extras.getBoolean(DocumentsContract.EXTRA_LOADING) || c.extras.containsKey(DocumentsContract.EXTRA_ERROR))
+                throw BackupIssue("This folder listing is incomplete. Check the provider and try again.")
             while (c.moveToNext()) {
                 val name = c.getString(0) ?: continue
                 if (!name.startsWith("cove-") || !name.endsWith(".zip")) continue
@@ -38,7 +41,7 @@ private class TreeFolder(context: Context, private val tree: Uri) : BackupFolder
                 if (entries.put(name, uri to bytes) != null) throw BackupIssue("This folder contains duplicate backup names.")
             }
         }
-        entries
+        return entries
     }
 
     override fun put(name: String, write: (OutputStream) -> Unit) {
@@ -65,6 +68,7 @@ private class TreeFolder(context: Context, private val tree: Uri) : BackupFolder
     override fun size(name: String) = documents[name]?.second
     override fun snapshots() = documents.keys.filter { snapshotName.matches(it) }.sortedDescending()
     override fun syncBatches() = documents.keys.filter { syncBatchName.matches(it) }.sorted()
+    override fun inventory() = listDocuments().filterKeys(::isStorageRecord).mapValues { it.value.second }
 }
 
 private class WebDavFolder(private val settings: BackupSettings) : BackupFolder {
@@ -72,12 +76,14 @@ private class WebDavFolder(private val settings: BackupSettings) : BackupFolder 
     override fun read(name: String, consume: (InputStream) -> Unit) = DavTarget(settings, name).read(consume)
     override fun size(name: String) = DavTarget(settings, name).size()
 
-    override fun snapshots() = list(snapshotName)
-    override fun syncBatches() = list(syncBatchName)
+    override fun snapshots() = parseSnapshotNames(listing(),snapshotName)
+    override fun syncBatches() = parseSnapshotNames(listing(),syncBatchName)
+    override fun inventory() = parseStorageListing(listing(true))
 
-    private fun list(pattern: Regex): List<String> {
+    private fun listing(sizes: Boolean = false): String {
         val directory = davLocation(settings.endpoint, "probe.zip").resolve(".").toASCIIString()
-        val body = """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
+        val length = if (sizes) "<d:getcontentlength/>" else ""
+        val body = """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/>$length</d:prop></d:propfind>"""
         val request = Request.Builder().url(directory).header("Depth", "1")
             .method("PROPFIND", body.toRequestBody("application/xml".toMediaType()))
         if (settings.username.isNotEmpty() || settings.secret.isNotEmpty()) {
@@ -95,7 +101,7 @@ private class WebDavFolder(private val settings: BackupSettings) : BackupFolder 
                 if (xml.size() + n > 8_000_000) throw BackupIssue("Folder listing too large. Choose a smaller folder.")
                 xml.write(buffer, 0, n)
             }
-            return parseSnapshotNames(xml.toString("UTF-8"), pattern)
+            return xml.toString("UTF-8")
         }
     }
     companion object {
