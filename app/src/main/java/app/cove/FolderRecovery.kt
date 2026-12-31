@@ -9,7 +9,7 @@ import java.io.InterruptedIOException
 import java.util.ArrayDeque
 import org.json.JSONObject
 
-internal data class FolderFile(val uri: Uri, val name: String, val type: String)
+internal data class FolderFile(val uri: Uri, val name: String, val type: String, val path: String = name)
 internal data class Reconnection(val file: LibraryEntry, val originals: List<LibraryEntry>)
 internal class FolderReview(
     val before: List<LibraryEntry>, val matches: List<Reconnection>, val additions: List<LibraryEntry>,
@@ -24,15 +24,21 @@ private fun checkScanning(active: () -> Boolean) {
 }
 
 /** Only traverse child documents in the Android grant, without resolving paths on disk. */
-internal fun Context.folderFiles(tree: Uri, recursive: Boolean, active: () -> Boolean): Sequence<FolderFile> = sequence {
+internal fun Context.folderFiles(tree: Uri, recursive: Boolean, active: () -> Boolean) =
+    treeDocuments(tree,recursive,false,active)
+
+internal fun Context.treeDocuments(tree: Uri, recursive: Boolean, archive: Boolean,
+    active: () -> Boolean): Sequence<FolderFile> = sequence {
     require(tree.scheme == "content" && DocumentsContract.isTreeUri(tree))
     val fields = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
     val root = DocumentsContract.getTreeDocumentId(tree)
     val seen = mutableSetOf(root)
-    val pending = ArrayDeque<String>().apply { add(root) }
+    val pending = ArrayDeque<Pair<String,String>>().apply { add(root to "") }
+    var pathLength = 0L
     while (pending.isNotEmpty()) {
         checkScanning(active)
-        val listing = DocumentsContract.buildChildDocumentsUriUsingTree(tree, pending.removeFirst())
+        val (directory, prefix) = pending.removeFirst()
+        val listing = DocumentsContract.buildChildDocumentsUriUsingTree(tree, directory)
         val files = mutableListOf<FolderFile>()
         checkNotNull(contentResolver.query(listing, fields, null, null, null)).use { rows ->
             if (rows.extras.containsKey(DocumentsContract.EXTRA_ERROR))
@@ -45,14 +51,21 @@ internal fun Context.folderFiles(tree: Uri, recursive: Boolean, active: () -> Bo
                 if (!seen.add(id)) continue
                 if (seen.size > 100_000) throw BackupIssue("Choose a smaller folder with fewer than 100,000 entries.")
                 val mime = rows.getString(2)
+                val name = rows.getString(1) ?: continue
+                val path = if (archive) prefix + name else name
+                if (archive) {
+                    pathLength += path.length
+                    if (pathLength > 8_000_000 || path.length > 4096)
+                        throw BackupIssue("Too many long paths. Choose a smaller archive folder.")
+                    if (!safeArchivePart(name)) throw BackupIssue("The folder contains ambiguous file names.")
+                }
                 if (mime == Document.MIME_TYPE_DIR) {
-                    if (recursive) pending.addLast(id)
+                    if (recursive) pending.addLast(id to if (archive) "$path/" else "")
                     continue
                 }
-                val name = rows.getString(1) ?: continue
                 val type = libraryMime(name, mime)
-                if (name.isBlank() || !isLibraryDocument(name, type)) continue
-                files.add(FolderFile(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, type))
+                if (!archive && (name.isBlank() || !isLibraryDocument(name, type))) continue
+                files.add(FolderFile(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, type, path))
             }
         }
         yieldAll(files)
