@@ -22,7 +22,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 2. **Organize and verify.** Open **Library** to search by title, creator, tag or date. Long-press to select files. Choose **Verify all** to find changed, missing or inaccessible copies. Tap the chart icon for **Library health**, storage by type and recent activity. Clearing the queue keeps your library.
 3. **Watch for changes.** Open **Sources** to follow a gallery, playlist or RSS/Atom feed, or to schedule a recording. Review recent listing changes and optionally keep new copies of edited items.
 4. **Keep a second copy.** Open **Settings → Backup and restore**. Use **Full ZIP** for a portable copy or **Incremental** to reuse media in an Android folder or on a WebDAV server. Each new upload is verified. Set a passphrase to encrypt the backup and optionally include app data.
-5. **Repair damaged files.** Select an incremental snapshot and choose **Repair from snapshot** to recover exact matches. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
+5. **Recover files.** Search an incremental snapshot with **Choose files to restore** and check the total size before saving copies. Use **Repair from snapshot** to recover exact matches for missing or changed files. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
 
 [Preservation guide](docs/preservation.md) · [Incremental backups and repair](docs/preservation.md#incremental-backups-and-repair) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.1.0)
 

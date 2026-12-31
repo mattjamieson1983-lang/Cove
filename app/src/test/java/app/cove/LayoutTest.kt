@@ -127,6 +127,17 @@ class LayoutTest {
         })
     }
 
+    @Test fun snapshotSelection() {
+        val choices = listOf(
+            SnapshotChoice(0, "Morning at Lake Louise.jpg", "", "S. Patel", "Banff", 4281735, "a"),
+            SnapshotChoice(1, "Summit trail.mp4", "", "J. Kim", "Banff", 167502102, "b"),
+            SnapshotChoice(2, "Rain in the forest.flac", "", "Field recordings", "", 23614470, "c"),
+            SnapshotChoice(3, "Fog over the valley.jpg", "", "S. Patel", "Jasper", 3201020, "d"),
+            SnapshotChoice(4, "Glacier walk.mp4", "", "J. Kim", "Jasper", 98527011, "e")
+        )
+        render(392,844,"snapshot-files", content = { SnapshotContents(choices, {}) {} })
+    }
+
     @Test fun phoneQualityChoices() = renderQuality(360,1.1f,2,"quality")
 
     @Test @Config(qualifiers = "w320dp-h820dp-xxhdpi")

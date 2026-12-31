@@ -20,7 +20,17 @@ private val blobName = Regex("""cove-media-[0-9a-f]{32}\.zip""")
 private val shaPattern = Regex("[0-9a-f]{64}")
 internal data class SnapshotResult(val name: String, val uploaded: Int, val reused: Int)
 private data class Blob(val name: String, val bytes: Long)
-private data class SnapshotFile(val meta: JSONObject, val sha: String, val size: Long, val blob: Blob)
+internal data class SnapshotChoice(
+    val position: Int, val name: String, val title: String, val creator: String,
+    val collection: String, val size: Long, val sha: String
+) {
+    fun matches(query: String) = listOf(name, title, creator, collection).any { it.contains(query, ignoreCase = true) }
+}
+
+private data class SnapshotFile(val meta: JSONObject, val sha: String, val size: Long, val blob: Blob) {
+    fun choice(position: Int) = SnapshotChoice(position, meta.getString("name"), meta.optString("title"),
+        meta.optString("creator"), meta.optString("collection"), size, sha)
+}
 
 /** Each index describes a complete point in time. An object belongs to a folder and can
  * be referenced by multiple snapshots. There are no paths or credentials in object IDs. */
@@ -119,6 +129,26 @@ internal class IncrementalBackup(
         val distinct = items.distinctBy { Triple(it.blob, it.size, it.sha) }
         readObjects(distinct) { _, _, _ -> sink }
         return distinct.size
+    }
+
+    fun browse(name: String): List<SnapshotChoice> = index(name).first.mapIndexed { i, row ->
+        checkActive()
+        row.choice(i)
+    }
+
+    /** Identify selected rows by position AND content. Different metadata can share the same bytes.
+     * Never restore app data implicitly when the user chooses a subset of the files. */
+    fun restoreSelected(name: String, selection: List<SnapshotChoice>,
+        create: (JSONObject, Long, String) -> OutputStream) {
+        require(selection.isNotEmpty() && selection.distinctBy { it.position }.size == selection.size)
+        val files = index(name).first
+        val chosen = selection.map { choice ->
+            val row = files.getOrNull(choice.position)
+            if (row == null || row.choice(choice.position) != choice)
+                throw BackupIssue("The snapshot changed. Choose the files again.")
+            row
+        }
+        readObjects(chosen, create)
     }
 
     /** Restore reads and authenticates the index before resolving any object in its own folder.

@@ -108,6 +108,42 @@ class IncrementalBackupTest {
         assertEquals("one",out.toString())
     }
 
+    @Test fun selectingOneDuplicatePreservesItsOwnMetadataAndSkipsMissingObjects() {
+        val chosen = item("second.jpg","one")
+        chosen.metadata.put("creator","Jamie").put("collection","Sunsets")
+        val snap = vault.save(listOf(item("first.jpg","one"), item("gone.jpg","two"), chosen),
+            JSONObject().put("theme","Dark"),null)
+        folder.storage.remove(folder.objects().last())
+        val rows = vault.browse(snap.name)
+        assertEquals(3,rows.size)
+        assertEquals(rows[0].sha,rows[2].sha)
+        assertTrue(rows[2].matches("SUNSET"))
+        val out = ByteArrayOutputStream()
+        vault.restoreSelected(snap.name, listOf(rows[2])) { meta, _, _ ->
+            assertEquals("second.jpg",meta.getString("name"))
+            assertEquals("Jamie",meta.getString("creator"))
+            out
+        }
+        assertEquals("one",out.toString())
+    }
+
+    @Test fun staleSelectionsAbortBeforeWritingAndNeverBecomeFullRestores() {
+        val a = item("first.jpg","one")
+        val first = vault.save(listOf(a, item("second.jpg","two")),null,null)
+        val rows = vault.browse(first.name)
+        val next = vault.save(listOf(a, item("second.jpg","new")),null,first.name)
+        folder.storage[first.name] = folder.storage.getValue(next.name)
+        assertThrows(BackupIssue::class.java) {
+            vault.restoreSelected(first.name, rows) { _,_,_ -> error("Stale choice was accepted") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            vault.restoreSelected(next.name, emptyList()) { _,_,_ -> error("Unexpected restore") }
+        }
+        assertThrows(Exception::class.java) {
+            IncrementalBackup(folder, "wrong passphrase", { true }) {}.browse(next.name)
+        }
+    }
+
     @Test fun emptySnapshotDoesNotDeleteAnEarlierVersion() {
         val first = vault.save(listOf(item("lake.jpg","image")),null,null)
         val empty = vault.save(emptyList(),null,first.name)

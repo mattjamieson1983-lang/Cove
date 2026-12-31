@@ -174,8 +174,10 @@ private fun Context.displayName(uri: Uri, fallback: String) = runCatching {
 
 internal fun CoveApp.restoreBackup(
     input: InputStream?, settings: BackupSettings, active: () -> Boolean, status: (String) -> Unit,
-    snapshot: String = "", repair: Boolean = false, folder: BackupFolder? = null
+    snapshot: String = "", repair: Boolean = false, folder: BackupFolder? = null,
+    selection: List<SnapshotChoice>? = null
 ): String {
+    require(selection == null || (settings.incremental && !repair))
     val targets = if (repair) library.entries.value.filter {
         it.health in listOf("Missing", "Changed") && it.sha256.isNotBlank()
     }.groupBy { it.sha256 } else null
@@ -214,8 +216,11 @@ internal fun CoveApp.restoreBackup(
             return checkNotNull(contentResolver.openOutputStream(uri, "w"))
         }
         state = if (settings.incremental) {
-            IncrementalBackup(folder ?: settings.folder(this), settings.password, active, status)
-                .restore(snapshot, targets?.keys, ::stage)
+            val vault = IncrementalBackup(folder ?: settings.folder(this), settings.password, active, status)
+            if (selection == null) vault.restore(snapshot, targets?.keys, ::stage) else {
+                vault.restoreSelected(snapshot, selection, ::stage)
+                null
+            }
         } else {
             require(!repair)
             archive.read(checkNotNull(input), createPending = ::stage)
@@ -240,7 +245,11 @@ internal fun CoveApp.restoreBackup(
         pending.forEach { runCatching { contentResolver.delete(Uri.parse(it.file.uri), null, null) } }
         throw error
     }
-    val media = if (pending.isEmpty()) "" else "Restored ${pending.size} files to Downloads/Cove/Restored."
+    val media = when (pending.size) {
+        0 -> ""
+        1 -> "Restored 1 file to Downloads/Cove/Restored."
+        else -> "Restored ${pending.size} files to Downloads/Cove/Restored."
+    }
     if (state != null && settings.includeState) {
         return try {
             restoreState(this, state)
@@ -317,6 +326,16 @@ object BackupJobs {
         if (settings.incremental) app.restoreBackup(null, settings, active, status, remote)
         else if (local != null) app.openBackup(local).use(::restore)
         else DavTarget(settings, remote).read(::restore)
+    }
+
+    internal fun browse(app: CoveApp, settings: BackupSettings, snapshot: String,
+        active: () -> Boolean): List<SnapshotChoice> = exclusive {
+        IncrementalBackup(settings.folder(app), settings.password, active) {}.browse(snapshot)
+    }
+
+    internal fun restoreSelected(app: CoveApp, settings: BackupSettings, snapshot: String,
+        selection: List<SnapshotChoice>, active: () -> Boolean, status: (String) -> Unit) = exclusive {
+        app.restoreBackup(null, settings, active, status, snapshot, selection = selection)
     }
 
     internal fun repair(app: CoveApp, settings: BackupSettings, snapshot: String,

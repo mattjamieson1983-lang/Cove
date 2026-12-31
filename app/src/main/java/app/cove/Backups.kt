@@ -52,6 +52,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var snapshots by remember { mutableStateOf(emptyList<String>()) }
     var choosing by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf("") }
+    var catalog by remember { mutableStateOf(emptyList<SnapshotChoice>()) }
     var remoteName by remember { mutableStateOf(prefs.getString("lastRemote", "").orEmpty()) }
     var scheduled by remember { mutableStateOf(prefs.contains("schedule")) }
     var status by remember { mutableStateOf("") }
@@ -75,7 +76,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         fresh = false
     }
 
-    fun launch(action: String, document: Uri? = null) {
+    fun launch(action: String, document: Uri? = null, selection: List<SnapshotChoice> = emptyList()) {
         if (work != null) return
         status = "Preparing…"
         failed = false
@@ -96,9 +97,15 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             choosing = snapshots.isNotEmpty()
                             if (choosing) "" else "No Cove snapshots found in this folder."
                         }
+                        "browse" -> {
+                            val rows = BackupJobs.browse(app, settings, snapshot.trim(), active)
+                            withContext(Dispatchers.Main) { catalog = rows }
+                            if (rows.isEmpty()) "This snapshot contains no media." else ""
+                        }
+                        "restoreSelected" -> BackupJobs.restoreSelected(app, settings, snapshot.trim(), selection, active, update)
                         "verify" -> {
                             val count = BackupJobs.verify(app, settings, snapshot.trim(), active, update)
-                            "Snapshot verified · $count unique media files"
+                            if (count == 1) "Snapshot verified · 1 unique media file" else "Snapshot verified · $count unique media files"
                         }
                         "repair" -> BackupJobs.repair(app, settings, snapshot.trim(), active, update)
                         "restore" -> BackupJobs.restore(app, settings, document,
@@ -236,6 +243,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 OutlinedButton({ launch("list") }, Modifier.fillMaxWidth(), enabled = ready) { Text("Browse snapshots") }
                 OutlinedTextField(snapshot, { snapshot = it.take(120) }, Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Snapshot file name") })
+                OutlinedButton({ launch("browse") }, Modifier.fillMaxWidth(),
+                    enabled = ready && snapshotName.matches(snapshot.trim())) { Text("Choose files to restore") }
                 OutlinedButton({ confirm = "verify" }, Modifier.fillMaxWidth(),
                     enabled = ready && snapshotName.matches(snapshot.trim())) { Text("Verify snapshot") }
                 OutlinedButton({ confirm = "repair" }, Modifier.fillMaxWidth(),
@@ -251,6 +260,10 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Spacer(Modifier.height(20.dp))
     }
 
+    if (catalog.isNotEmpty() && work == null) SnapshotPicker(catalog, close = { catalog = emptyList() }) { selection ->
+        catalog = emptyList()
+        launch("restoreSelected", selection = selection)
+    }
     if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("Recent snapshots") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             snapshots.take(60).forEach { name ->
