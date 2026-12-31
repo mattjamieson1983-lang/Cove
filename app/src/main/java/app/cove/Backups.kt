@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +24,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
+
+internal enum class BackupMode(val label: String) { FULL("Full ZIP"), SNAPSHOT("Incremental"), SYNC("Sync") }
 
 @Composable
 private fun SecretField(label: String, value: String, change: (String) -> Unit) {
@@ -46,7 +49,12 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var password by remember { mutableStateOf("") }
     var repeatPassword by remember { mutableStateOf("") }
     var includeState by remember { mutableStateOf(false) }
-    var incremental by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(BackupMode.FULL) }
+    val sync = mode == BackupMode.SYNC
+    val incremental = mode == BackupMode.SNAPSHOT
+    var plan by remember { mutableStateOf<SyncPlan?>(null) }
+    var syncScheduled by remember { mutableStateOf(prefs.contains("syncSchedule")) }
+    var scheduleAfterReview by remember { mutableStateOf(false) }
     var autoRepair by remember { mutableStateOf(false) }
     var fresh by remember { mutableStateOf(false) }
     var snapshots by remember { mutableStateOf(emptyList<String>()) }
@@ -66,8 +74,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     val exportable = (if (remote) endpoint.isNotBlank() else tree.isNotBlank()) &&
         validPassword && (!includeState || protected) && (files.isNotEmpty() || includeState)
     val settings = BackupSettings(if (remote) "" else tree, if (remote) endpoint.trim() else "",
-        if (remote) username else "", if (remote) secret else "", password, includeState,
-        incremental, incremental && autoRepair, incremental && fresh)
+        if (remote) username else "", if (remote) secret else "", password, !sync && includeState,
+        incremental || sync, incremental && autoRepair, incremental && fresh)
     val ready = if (remote) endpoint.isNotBlank() else tree.isNotBlank()
     val key = remember(remote, tree, endpoint, username) { settings.snapshotKey() }
     LaunchedEffect(key, incremental) {
@@ -76,7 +84,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         fresh = false
     }
 
-    fun launch(action: String, document: Uri? = null, selection: List<SnapshotChoice> = emptyList()) {
+    fun launch(action: String, document: Uri? = null, selection: List<SnapshotChoice> = emptyList(),
+        reviewed: SyncPlan? = null) {
         if (work != null) return
         status = "Preparing…"
         failed = false
@@ -88,6 +97,19 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 val update: (String) -> Unit = { text -> status = text }
                 status = withContext(Dispatchers.IO) {
                     when (action) {
+                        "previewSync", "previewDaily" -> {
+                            val result = MediaSync.preview(app, settings, active, update)
+                            withContext(Dispatchers.Main) {
+                                scheduleAfterReview = action == "previewDaily"
+                                plan = result
+                            }
+                            ""
+                        }
+                        "sync" -> MediaSync.apply(app, settings, checkNotNull(reviewed), active, update)
+                        "dailySync", "disableSync" -> {
+                            MediaSync.schedule(app, settings.takeIf { action == "dailySync" })
+                            if (action == "dailySync") "Daily sync enabled." else "Daily sync disabled."
+                        }
                         "schedule", "disable" -> {
                             BackupJobs.schedule(app, settings.takeIf { action == "schedule" })
                             if (action == "schedule") "Daily checks enabled." else "Automatic backups disabled."
@@ -124,6 +146,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                     }
                 }
                 scheduled = prefs.contains("schedule")
+                syncScheduled = prefs.contains("syncSchedule")
             } catch (cancelled: CancellationException) {
                 status = "Cancelled."
                 throw cancelled
@@ -171,10 +194,13 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         val size = remember(files) { Formatter.formatShortFileSize(app, files.sumOf { it.size }) }
         Text("${files.size} files · $size", color = colors.onSurfaceVariant)
         if (selected.isEmpty()) {
-            Choices(listOf(false, true), incremental, { if (it) "Incremental" else "Full ZIP" }) { incremental = it }
+            Choices(BackupMode.entries, mode, { it.label }) { mode = it; status = "" }
         }
-        Text(if (incremental) "Each snapshot reuses media in this folder. Keep the snapshot and all cove-media ZIPs together."
-            else "A complete BagIt ZIP with media, metadata and checksums. Cove verifies the saved copy.",
+        Text(when (mode) {
+            BackupMode.SYNC -> "Share media both ways. Choose the same dedicated folder and passphrase on each device. Cove keeps different versions and never syncs deletions."
+            BackupMode.SNAPSHOT -> "Each snapshot reuses media in this folder. Keep the snapshot and all cove-media ZIPs together."
+            BackupMode.FULL -> "A complete BagIt ZIP with media, metadata and checksums. Cove verifies the saved copy."
+        },
             color = colors.onSurfaceVariant)
         Choices(listOf(false, true), remote, { if (it) "WebDAV" else "Folder" }) { remote = it }
         if (remote) {
@@ -188,23 +214,41 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 label = { Text("WebDAV username") }, singleLine = true)
             SecretField("WebDAV app password", secret) { secret = it }
         } else {
-            OptionRow(Icons.Outlined.FolderOpen, "Choose backup folder",
+            OptionRow(Icons.Outlined.FolderOpen, if (sync) "Choose sync folder" else "Choose backup folder",
                 if (tree.isBlank()) "Device, SD card or cloud provider" else Uri.parse(tree).lastPathSegment.orEmpty()) {
                 folderPicker.launch(null)
             }
         }
 
         SectionTitle("Protection")
-        Text("Use a unique passphrase for AES-256 encryption. Keep it somewhere safe. " +
+        Text(if (sync) "Sync requires a shared passphrase of at least 12 characters. Keep a copy somewhere safe."
+            else "Use a unique passphrase for AES-256 encryption. Keep it somewhere safe. " +
             "Leave it blank to export an unencrypted ZIP.", color = colors.onSurfaceVariant)
-        SecretField("Archive passphrase", password) {
+        SecretField(if (sync) "Sync passphrase" else "Archive passphrase", password) {
             password = it
             if (it.isEmpty()) { includeState = false; repeatPassword = "" }
         }
         if (protected) {
-            SecretField("Repeat for export", repeatPassword) { repeatPassword = it }
-            if (!validPassword) Text("For export, enter the same 12 or more characters twice.",
+            SecretField(if (sync) "Repeat passphrase" else "Repeat for export", repeatPassword) { repeatPassword = it }
+            if (!validPassword) Text(if (sync) "Enter the same 12 or more characters twice." else "For export, enter the same 12 or more characters twice.",
                 color = colors.onSurfaceVariant)
+        }
+        if (sync) {
+            val canSync = ready && protected && validPassword
+            ActionButton("Review changes", Icons.Rounded.Sync, { launch("previewSync") }, canSync)
+            Text("Checks local files and reads encrypted lists before transferring media. Existing tags and favourites stay local.",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            SectionTitle("Daily sync")
+            Text("Sync new files while charging on an unmetered network. Your backup schedule stays separate.",
+                color = colors.onSurfaceVariant)
+            if (syncScheduled) Text(prefs.getString("syncOutcome", "").orEmpty())
+            OutlinedButton({ launch("previewDaily") }, Modifier.fillMaxWidth(), enabled = canSync) {
+                Text(if (syncScheduled) "Change daily sync" else "Set up daily sync")
+            }
+            if (syncScheduled) TextButton({ confirm = "disableSync" }) { Text("Turn off daily sync") }
+            Spacer(Modifier.height(20.dp))
+            return@Column
         }
         if (selected.isEmpty()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -260,6 +304,21 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Spacer(Modifier.height(20.dp))
     }
 
+    if (work == null) plan?.let { reviewed ->
+        AlertDialog(onDismissRequest = { plan = null },
+            title = { Text(if (scheduleAfterReview) "Enable daily sync?" else "Review changes") },
+            text = { SyncReview(reviewed, scheduleAfterReview) },
+            confirmButton = {
+                TextButton({
+                    plan = null
+                    if (scheduleAfterReview) launch("dailySync")
+                    else if (reviewed.hasChanges) launch("sync", reviewed = reviewed)
+                }) {
+                    Text(if (scheduleAfterReview) "Enable" else if (reviewed.hasChanges) "Sync now" else "Done")
+                }
+            },
+            dismissButton = { TextButton({ plan = null }) { Text("Cancel") } })
+    }
     if (catalog.isNotEmpty() && work == null) SnapshotPicker(catalog, close = { catalog = emptyList() }) { selection ->
         catalog = emptyList()
         launch("restoreSelected", selection = selection)
@@ -272,6 +331,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         } }, confirmButton = { TextButton({ choosing = false }) { Text("Close") } })
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
+            "disableSync" -> "Turn off daily sync?" to "Your library and shared files will stay in place."
             "verify" -> "Verify the entire snapshot?" to
                 "This reads all the backed-up media and checks the hashes. For remote backups it may use significant bandwidth."
             "repair" -> "Repair changed and missing files?" to
@@ -300,5 +360,34 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 }
             }) { Text(if (confirm == "cancel") "Stop" else "Continue") } },
             dismissButton = { TextButton({ confirm = "" }) { Text("Go back") } })
+    }
+}
+
+@Composable
+internal fun SyncReview(plan: SyncPlan, daily: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (daily) Text("Cove will sync the whole library daily, including future additions. Android Keystore protects the saved credentials.")
+        else if (!plan.hasChanges) Text("No new files to transfer.")
+        SyncDirection("Send", plan.upload.size, Formatter.formatShortFileSize(context, plan.uploadBytes),
+            plan.upload.take(3).map { it.name })
+        SyncDirection("Receive", plan.downloads, Formatter.formatShortFileSize(context, plan.downloadBytes),
+            plan.incoming.values.asSequence().flatten().take(3).map { it.name }.toList())
+        Text("${plan.shared} already shared", color = colors.onSurfaceVariant)
+        if (plan.skipped > 0) Text("${plan.skipped} local items need attention. Check Library before syncing them.", color = colors.error)
+        Text("New files include their saved metadata. Only share this folder and passphrase with devices you trust. Removed files can return on the next sync.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SyncDirection(label: String, count: Int, size: String, names: List<String>) {
+    Surface(shape = softCorners, color = colors.surfaceContainerHighest) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Text("$label $count · $size", style = MaterialTheme.typography.titleSmall)
+            for (name in names) Text(name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (count > names.size) Text("+ ${count - names.size} more", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

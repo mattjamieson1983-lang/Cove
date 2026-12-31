@@ -13,9 +13,11 @@ internal interface BackupFolder {
     /** Null means missing. Providers which cannot supply a size return -1. */
     fun size(name: String): Long?
     fun snapshots(): List<String>
+    fun syncBatches(): List<String>
 }
 
 internal val snapshotName = Regex("""cove-snapshot-\d{8}-\d{6}-[0-9a-f]{8}\.zip""")
+internal val syncBatchName = Regex("""cove-sync-[0-9a-f]{32}\.zip""")
 private val blobName = Regex("""cove-media-[0-9a-f]{32}\.zip""")
 private val shaPattern = Regex("[0-9a-f]{64}")
 internal data class SnapshotResult(val name: String, val uploaded: Int, val reused: Int)
@@ -58,13 +60,16 @@ internal class IncrementalBackup(
     }
 
     private fun index(name: String): Pair<List<SnapshotFile>, JSONObject?> {
-        if (!snapshotName.matches(name)) throw BackupIssue("Choose a Cove snapshot ZIP from this backup folder.")
+        val sync = syncBatchName.matches(name)
+        if (sync) require(password.length >= 12)
+        else if (!snapshotName.matches(name)) throw BackupIssue("Choose a Cove snapshot ZIP from this backup folder.")
         var index: JSONObject? = null
         var state: JSONObject? = null
         checkActive()
         folder.read(name) { stream ->
             state = bag.read(stream, onIndex = { index = it }) { _, _, _ -> throw BackupIssue("Expected a snapshot index.") }
         }
+        if (sync) require(state == null && index?.optInt("sync") == 1)
         val rows = checkNotNull(index).getJSONArray("files")
         require(rows.length() <= 50_000)
         return List(rows.length()) { i ->
@@ -77,7 +82,8 @@ internal class IncrementalBackup(
         } to state
     }
 
-    fun save(items: List<BackupItem>, state: JSONObject?, previous: String?): SnapshotResult {
+    fun save(items: List<BackupItem>, state: JSONObject?, previous: String?, sync: Boolean = false): SnapshotResult {
+        if (sync) require(items.isNotEmpty() && password.length >= 12 && state == null && previous == null)
         require(items.size <= 50_000 && (state == null || password.length >= 12))
         require(items.all { shaPattern.matches(it.sha256) && it.size >= 0 })
         val old = if (previous.isNullOrEmpty()) emptyMap() else index(previous).first.associateBy { it.sha }
@@ -104,9 +110,12 @@ internal class IncrementalBackup(
                 .put("object", blob.name).put("objectBytes", blob.bytes))
         }
         checkActive()
-        val name = backupName().replaceFirst("cove-", "cove-snapshot-")
+        val name = if (sync) "cove-sync-" + UUID.randomUUID().toString().replace("-", "") + ".zip"
+            else backupName().replaceFirst("cove-", "cove-snapshot-")
+        val index = JSONObject().put("files", rows)
+        if (sync) index.put("sync", 1)
         status("Saving index · $uploads new files")
-        put(name) { bag.write(it, emptyList(), state, JSONObject().put("files", rows)) }
+        put(name) { bag.write(it, emptyList(), state, index) }
         return SnapshotResult(name, uploads, items.size - uploads)
     }
 

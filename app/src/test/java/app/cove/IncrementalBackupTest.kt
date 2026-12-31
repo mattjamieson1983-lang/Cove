@@ -30,12 +30,14 @@ class IncrementalBackupTest {
             storage.getValue(name).inputStream().use(consume)
         override fun size(name: String) = storage[name]?.size?.toLong()
         override fun snapshots() = storage.keys.filter { snapshotName.matches(it) }
+        override fun syncBatches() = storage.keys.filter { syncBatchName.matches(it) }
         fun objects() = storage.keys.filter { it.startsWith("cove-media-") }
     }
 
     private val folder = Folder()
     private val secret = "private test passphrase"
     private val vault = IncrementalBackup(folder, secret, { true }) {}
+    private val sync = BackupSettings("","https://dav.example.org/cove","","", secret,false,true)
     private var opened = 0
     private fun item(name: String, data: String): BackupItem {
         val bytes = data.toByteArray()
@@ -43,6 +45,90 @@ class IncrementalBackupTest {
             opened++
             bytes.inputStream()
         }
+    }
+
+    private fun entry(id: Long, item: BackupItem) = LibraryEntry(id, "content://local/$id",
+        item.metadata.getString("name"),"image/jpeg",item.size,item.sha256,"",123,"{}","{}","Verified")
+
+    @Test fun twoDevicesExchangeNewMediaAndKeepBothVersionsOnce() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val local = item("lake.jpg", "local version")
+        val peer = item("lake.jpg", "peer version")
+        peer.metadata.put("creator","Peer").put("tags","landscapes")
+        val row = entry(1, local)
+        app.library.importLinked(listOf(row))
+        val shadow = Shadows.shadowOf(app.contentResolver)
+        shadow.registerInputStreamSupplier(Uri.parse(row.uri)) { local.open() }
+        ShadowStatFs.registerStats(Environment.getExternalStorageDirectory(),900_000,800_000,800_000)
+        ShadowStatFs.registerStats(app.cacheDir,900_000,800_000,800_000)
+        val output = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI,"42")
+        val bytes = ByteArrayOutputStream()
+        shadow.setNextDatabaseIdForInserts(41)
+        shadow.registerOutputStream(output,bytes)
+        shadow.registerInputStreamSupplier(output) { bytes.toByteArray().inputStream() }
+        vault.save(listOf(peer), null, null, sync = true)
+        val before = folder.storage.size
+        val plan = MediaSync.scan(app.library.entries.value,folder,secret,{ true }) {}
+        assertEquals(1, plan.downloads)
+        assertEquals(local.size, plan.uploadBytes)
+        assertEquals(before, folder.storage.size)
+        MediaSync.transfer(app,sync,plan,{ true },{},folder)
+        assertEquals("peer version",bytes.toString())
+        assertEquals("Peer",app.library.entries.value.first().creator)
+        assertEquals("landscapes",app.library.entries.value.first().tags)
+        assertEquals(setOf(local.sha256, peer.sha256),app.library.entries.value.map { it.sha256 }.toSet())
+        assertEquals(2,folder.syncBatches().size)
+        assertTrue(folder.snapshots().isEmpty())
+        val peerPlan = MediaSync.scan(listOf(entry(2,peer)),folder,secret,{ true }) {}
+        assertEquals(local.sha256,peerPlan.incoming.values.flatten().single().sha)
+        assertTrue(peerPlan.upload.isEmpty())
+        val repeat = MediaSync.scan(app.library.entries.value,folder,secret,{ true }) {}
+        assertFalse(repeat.hasChanges)
+        assertEquals(2,repeat.shared)
+    }
+
+    @Test fun syncIgnoresBackupsConsolidatesDuplicatesAndSkipsDamagedFiles() {
+        val a = item("a.jpg","one")
+        val b = item("b.jpg","two")
+        val missing = item("c.jpg","missing")
+        vault.save(listOf(a), null, null)
+        repeat(2) { vault.save(listOf(b), null, null, sync = true) }
+        val rows = listOf(entry(1,a),entry(2,a),entry(3,missing).copy(health = "Missing"))
+        val plan = MediaSync.scan(rows,folder,secret,{ true }) {}
+        assertEquals(1,plan.skipped)
+        assertEquals(a.sha256,plan.upload.single().sha256)
+        assertEquals(1,plan.downloads)
+        assertEquals(b.sha256,plan.incoming.values.flatten().single().sha)
+        assertThrows(BackupIssue::class.java) { MediaSync.scan(rows,folder,"wrong passphrase",{ true }) {} }
+        assertThrows(IllegalArgumentException::class.java) { MediaSync.scan(rows,folder,"",{ true }) {} }
+        assertThrows(InterruptedIOException::class.java) { MediaSync.scan(rows,folder,secret,{ false }) {} }
+        assertThrows(IllegalArgumentException::class.java) {
+            vault.save(listOf(a), JSONObject(), null, sync = true)
+        }
+    }
+
+    @Test fun syncStopsWhenAnotherDeviceWritesAfterTheReview() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val review = MediaSync.scan(emptyList(),folder,secret,{ true }) {}
+        vault.save(listOf(item("peer.jpg","new")), null, null, sync = true)
+        assertThrows(BackupIssue::class.java) {
+            MediaSync.transfer(app,sync,review,{ true },{},folder)
+        }
+        assertTrue(app.library.entries.value.isEmpty())
+        assertEquals(1,folder.syncBatches().size)
+    }
+
+    @Test fun corruptIncomingMediaCannotCommitOrPublishLocalChanges() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        app.library.importLinked(listOf(entry(1,item("a.jpg","local"))))
+        vault.save(listOf(item("b.jpg","peer")), null, null, sync = true)
+        val review = MediaSync.scan(app.library.entries.value,folder,secret,{ true }) {}
+        folder.storage[folder.objects().single()] = byteArrayOf(1,2,3)
+        assertThrows(Exception::class.java) {
+            MediaSync.transfer(app,sync,review,{ true },{},folder)
+        }
+        assertEquals(1,app.library.entries.value.size)
+        assertEquals(1,folder.syncBatches().size)
     }
 
     @Test fun versionsKeepOriginalBytesAndApplyNewMetadataWithoutReuploading() {
@@ -157,6 +243,10 @@ class IncrementalBackupTest {
         val xml = """<d:multistatus xmlns:d="DAV:"><d:href>/folder/$name</d:href>
             <d:href>/wrong.bin</d:href><d:href>/folder/$name</d:href><d:href>../unsafe.zip</d:href></d:multistatus>"""
         assertEquals(listOf(name),parseSnapshotNames(xml))
+        val batch = "cove-sync-" + "b".repeat(32) + ".zip"
+        val both = xml.replace("wrong.bin",batch)
+        assertEquals(listOf(batch),parseSnapshotNames(both,syncBatchName))
+        assertEquals(listOf(name),parseSnapshotNames(both))
         assertThrows(IllegalArgumentException::class.java) { parseSnapshotNames("<!DOCTYPE a>$xml") }
     }
 

@@ -327,6 +327,7 @@ class Maintenance : JobService() {
                             if (app.preferences().getBoolean("autoVerify", false))
                                 app.library.verify(app.library.entries.value, { !job.isActive })
                             BackupJobs.run(app) { job.isActive }
+                            if (job.isActive) MediaSync.runScheduled(app) { job.isActive }
                         }
                         RETRIES -> {
                             val retryPrefs = app.getSharedPreferences("retry", MODE_PRIVATE)
@@ -367,7 +368,8 @@ class Maintenance : JobService() {
     companion object {
         fun schedule(context: Context) {
             val jobs = context.getSystemService(JobScheduler::class.java) ?: return
-            if (!context.preferences().getBoolean("autoVerify", false) && !context.backupPreferences.contains("schedule")) {
+            if (!context.preferences().getBoolean("autoVerify", false) && !context.backupPreferences.contains("schedule")
+                && !context.backupPreferences.contains("syncSchedule")) {
                 jobs.cancel(HOUSEKEEPING)
                 return
             }

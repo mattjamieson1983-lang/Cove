@@ -64,6 +64,7 @@ private class TreeFolder(context: Context, private val tree: Uri) : BackupFolder
     }
     override fun size(name: String) = documents[name]?.second
     override fun snapshots() = documents.keys.filter { snapshotName.matches(it) }.sortedDescending()
+    override fun syncBatches() = documents.keys.filter { syncBatchName.matches(it) }.sorted()
 }
 
 private class WebDavFolder(private val settings: BackupSettings) : BackupFolder {
@@ -71,7 +72,10 @@ private class WebDavFolder(private val settings: BackupSettings) : BackupFolder 
     override fun read(name: String, consume: (InputStream) -> Unit) = DavTarget(settings, name).read(consume)
     override fun size(name: String) = DavTarget(settings, name).size()
 
-    override fun snapshots(): List<String> {
+    override fun snapshots() = list(snapshotName)
+    override fun syncBatches() = list(syncBatchName)
+
+    private fun list(pattern: Regex): List<String> {
         val directory = davLocation(settings.endpoint, "probe.zip").resolve(".").toASCIIString()
         val body = """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
         val request = Request.Builder().url(directory).header("Depth", "1")
@@ -81,17 +85,17 @@ private class WebDavFolder(private val settings: BackupSettings) : BackupFolder 
             request.header("Authorization", Credentials.basic(settings.username, settings.secret, Charsets.UTF_8))
         }
         client.newCall(request.build()).execute().use { response ->
-            if (response.code != 207) throw BackupIssue("Can’t list this WebDAV folder. Enter a snapshot name manually.")
+            if (response.code != 207) throw BackupIssue("Can’t list this WebDAV folder. Check PROPFIND support and credentials.")
             val input = checkNotNull(response.body).byteStream()
             val xml = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
                 val n = input.read(buffer)
                 if (n < 0) break
-                if (xml.size() + n > 8_000_000) throw BackupIssue("Folder listing too large. Enter the snapshot name manually.")
+                if (xml.size() + n > 8_000_000) throw BackupIssue("Folder listing too large. Choose a smaller folder.")
                 xml.write(buffer, 0, n)
             }
-            return parseSnapshotNames(xml.toString("UTF-8"))
+            return parseSnapshotNames(xml.toString("UTF-8"), pattern)
         }
     }
     companion object {
@@ -99,7 +103,7 @@ private class WebDavFolder(private val settings: BackupSettings) : BackupFolder 
     }
 }
 
-internal fun parseSnapshotNames(xml: String): List<String> {
+internal fun parseSnapshotNames(xml: String, pattern: Regex = snapshotName): List<String> {
     require(!xml.contains("<!DOCTYPE", true))
     val parser = Xml.newPullParser()
     parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
@@ -109,7 +113,7 @@ internal fun parseSnapshotNames(xml: String): List<String> {
         if (parser.eventType == XmlPullParser.START_TAG && parser.name.substringAfter(':') == "href") {
             // Only the validated basename is used. All operations stay in the configured directory.
             val candidate = parser.nextText().substringAfterLast('/')
-            if (snapshotName.matches(candidate)) names.add(candidate)
+            if (pattern.matches(candidate)) names.add(candidate)
         }
     }
     return names.sortedDescending()

@@ -105,7 +105,7 @@ internal class DavTarget(private val settings: BackupSettings, private val name:
     }
 }
 
-private fun Context.openBackup(uri: Uri): InputStream {
+internal fun Context.openBackup(uri: Uri): InputStream {
     require(uri.scheme == "content")
     return checkNotNull(contentResolver.openInputStream(uri))
 }
@@ -175,9 +175,11 @@ private fun Context.displayName(uri: Uri, fallback: String) = runCatching {
 internal fun CoveApp.restoreBackup(
     input: InputStream?, settings: BackupSettings, active: () -> Boolean, status: (String) -> Unit,
     snapshot: String = "", repair: Boolean = false, folder: BackupFolder? = null,
-    selection: List<SnapshotChoice>? = null
+    selection: List<SnapshotChoice>? = null,
+    incoming: Map<String, List<SnapshotChoice>>? = null
 ): String {
     require(selection == null || (settings.incremental && !repair))
+    require(incoming == null || (settings.incremental && selection == null && !repair && !settings.includeState))
     val targets = if (repair) library.entries.value.filter {
         it.health in listOf("Missing", "Changed") && it.sha256.isNotBlank()
     }.groupBy { it.sha256 } else null
@@ -217,7 +219,13 @@ internal fun CoveApp.restoreBackup(
         }
         state = if (settings.incremental) {
             val vault = IncrementalBackup(folder ?: settings.folder(this), settings.password, active, status)
-            if (selection == null) vault.restore(snapshot, targets?.keys, ::stage) else {
+            if (incoming != null) {
+                for ((batch, rows) in incoming) {
+                    require(syncBatchName.matches(batch))
+                    vault.restoreSelected(batch, rows, ::stage)
+                }
+                null
+            } else if (selection == null) vault.restore(snapshot, targets?.keys, ::stage) else {
                 vault.restoreSelected(snapshot, selection, ::stage)
                 null
             }
@@ -262,7 +270,7 @@ internal fun CoveApp.restoreBackup(
 }
 
 /** Schedule credentials are saved only on explicit opt-in and wrapped with an Android Keystore key. */
-private object ScheduleKey {
+internal object ScheduleKey {
     private const val ALIAS = "cove-scheduled-backup"
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -304,7 +312,7 @@ internal val Context.backupPreferences get() = getSharedPreferences("cove-backup
 object BackupJobs {
     private val busy = AtomicBoolean(false)
 
-    private fun <T> exclusive(block: () -> T): T {
+    internal fun <T> exclusive(block: () -> T): T {
         if (!busy.compareAndSet(false, true)) throw BackupIssue("Another backup or restore is running.")
         try { return block() } finally { busy.set(false) }
     }

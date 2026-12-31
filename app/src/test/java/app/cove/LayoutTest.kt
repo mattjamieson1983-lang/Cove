@@ -127,6 +127,20 @@ class LayoutTest {
         })
     }
 
+    @Test fun syncReviewScreen() {
+        val local = listOf("Valley sunrise.jpg", "Birdsong.flac").mapIndexed { i, name ->
+            LibraryEntry(i.toLong(),"content://sample/$i",name,"",7250000,"", "",0,"{}","{}")
+        }
+        val remote = listOf(SnapshotChoice(0,"Lake at dusk.mp4","","","",48320000,""))
+        val plan = SyncPlan(local, emptyList(), local, mapOf("device" to remote), 37, 0)
+        render(392,760,"sync-review",content = {
+            Column(Modifier.fillMaxSize().padding(24.dp)) {
+                PageHeader("Review changes") {}
+                SyncReview(plan,false)
+            }
+        })
+    }
+
     @Test fun snapshotSelection() {
         val choices = listOf(
             SnapshotChoice(0, "Morning at Lake Louise.jpg", "", "S. Patel", "Banff", 4281735, "a"),
