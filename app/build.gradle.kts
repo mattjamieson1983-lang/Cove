@@ -17,8 +17,8 @@ android {
         applicationId = "app.cove.gallery"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.1.0"
+        versionCode = 10
+        versionName = "2.2.0"
         buildConfigField("String", "FFMPEG_VERSION", "\"8.1.4\"")
         buildConfigField("String", "STREAMLINK_VERSION", "\"$streamlinkVersion\"")
         ndk {

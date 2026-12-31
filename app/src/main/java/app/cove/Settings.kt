@@ -38,9 +38,10 @@ fun Settings(
 ) {
     val context = LocalContext.current
     var showLicense by rememberSaveable { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", back)
-        OptionRow(Icons.Outlined.Backup, "Backup and restore", "Verified ZIP, cloud folders and WebDAV", backup)
+        OptionRow(Icons.Outlined.Backup, "Backup and restore", "Two-way sync, snapshots and verified ZIPs", backup)
         Spacer(Modifier.height(16.dp))
         SectionTitle("Download engines")
         Spacer(Modifier.height(12.dp))
@@ -51,8 +52,8 @@ fun Settings(
             Spacer(Modifier.height(12.dp))
         }
         OptionRow(Icons.Outlined.VideoLibrary, "FFmpeg " + BuildConfig.FFMPEG_VERSION,
-            if (engine.hasFfmpeg) "Bundled · Updates with Cove" else "Single-stream downloads",
-            { context.view("https://github.com/mattjamieson1983-lang/Cove/releases") })
+            if (engine.hasFfmpeg) "Bundled · Check for Cove updates" else "Unavailable · Check for Cove updates",
+            { showUpdate = true })
         if (engine.hasAria2) OptionRow(Icons.Outlined.Speed, "aria2 1.37.0",
             "Parallel downloads · Configure in Download options", configure)
         OptionRow(Icons.Outlined.VideoLibrary, "Streamlink sites",
@@ -83,6 +84,7 @@ fun Settings(
         Spacer(Modifier.height(22.dp))
     }
 
+    if (showUpdate) UpdateDialog(engine.hasFfmpeg) { showUpdate = false }
     if (showLicense) {
         AlertDialog(onDismissRequest = { showLicense = false }, title = { Text("Cove " + BuildConfig.VERSION_NAME) },
             text = {
