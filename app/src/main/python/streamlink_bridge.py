@@ -1,5 +1,5 @@
 """Resolve and save Streamlink media through Cove's transfer callbacks."""
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timezone
 from errno import ENXIO
 import hashlib
@@ -14,12 +14,15 @@ import time
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+import recording as captures
+
 
 CHUNK_SIZE = 128 * 1024
 SPACE_INTERVAL = 4 * 1024 * 1024
 STREAM_TIMEOUT = 20
 PLAYLIST_LIMIT = 2 * 1024 * 1024
 MAX_RECORD_SECONDS = 6 * 60 * 60
+RECONNECT_DELAYS = (1, 3, 7)
 DIRECT_EXTENSIONS = frozenset("aac flac flv m4a m4v mkv mov mp3 mp4 ogg opus ts wav webm".split())
 AUDIO_EXTENSIONS = frozenset("aac flac m4a mp3 ogg opus wav".split())
 ALIASES = frozenset(("best", "worst", "best-unfiltered", "worst-unfiltered"))
@@ -155,7 +158,7 @@ def _select(streams, settings):
     return name, default
 
 
-def _live(stream, cancelled):
+def _live(stream, cancelled, edge=None):
     from streamlink.exceptions import PluginError
     from streamlink.stream.dash.dash import DASHStream
     from streamlink.stream.hls import HLSStream, MuxedHLSStream, parse_m3u8
@@ -177,6 +180,8 @@ def _live(stream, cancelled):
                 playlist = parse_m3u8(chunks.decode("utf-8-sig"), base_uri=response.url)
             if playlist.is_master:
                 return None, 0
+            if edge is not None and playlist.segments:
+                edge.append(playlist.segments[-1].num)
             if not playlist.is_endlist:
                 return True, 0
             return False, round(sum(segment.duration for segment in playlist.segments))
@@ -326,45 +331,52 @@ def _open_stream(stream):
     return stream.open()
 
 
-def _write(stream, path, out, seconds, stop):
-    source = _open_stream(stream)
+@contextmanager
+def _reader(stream, path, out, stopped, start_timer, last_hls=None):
+    from streamlink.exceptions import StreamError
+
+    try:
+        source = _open_stream(stream)
+    except (OSError, StreamError) as exc:
+        raise captures.Interrupted() from exc
     chunks = Queue(maxsize=2)
     shutdown = Event()
     worker = Thread(target=_read_chunks, args=(source, chunks, shutdown), daemon=True)
-    received = 0
-    first = b""
-    next_check = 0
-    deadline = None
+
+    def consume():
+        started = False
+        while True:
+            out.poll()
+            if stopped():
+                break
+            try:
+                chunk = chunks.get(timeout=.1)
+            except Empty:
+                yield None
+                continue
+            if isinstance(chunk, Exception):
+                raise captures.Interrupted() from chunk
+            if not chunk:
+                break
+            if not started:
+                if re.match(rb"\s*<(?:!doctype|html|\?xml)", chunk[:4096], re.IGNORECASE):
+                    raise StreamlinkFailure("The server returned a page in place of a media stream.")
+                start_timer()
+                started = True
+            yield chunk
+
     try:
         out.start(path)
         worker.start()
-        with path.open("xb") as file:
-            while True:
-                out.poll()
-                if stop() or deadline is not None and time.monotonic() >= deadline:
-                    break
-                try:
-                    chunk = chunks.get(timeout=.25)
-                except Empty:
-                    continue
-                if isinstance(chunk, Exception):
-                    raise chunk
-                if not chunk:
-                    break
-                if not received:
-                    first = chunk[:4096]
-                    if re.match(rb"\s*<(?:!doctype|html|\?xml)", first, re.IGNORECASE):
-                        raise StreamlinkFailure("The server returned a page in place of a media stream.")
-                    if seconds:
-                        deadline = time.monotonic() + seconds
-                if received + len(chunk) >= next_check:
-                    out.ensure_space(SPACE_INTERVAL, received + SPACE_INTERVAL)
-                    next_check = received + SPACE_INTERVAL
-                file.write(chunk)
-                received += len(chunk)
-                out.progress(0, received, None)
+        yield consume()
     finally:
         shutdown.set()
+        if last_hls is not None:
+            # Do not write the same live edge again on a stalled playlist.
+            reader = getattr(source, "streams", None) or [source]
+            segments = getattr(getattr(reader[0], "worker", None), "playlist_segments", None)
+            if segments:
+                last_hls[:] = [segments[-1].num]
         with suppress(OSError):
             source.close()
         # Streamlink closes muxed readers and stdout, but leaves FFmpeg's stdin open.
@@ -376,6 +388,23 @@ def _write(stream, path, out, seconds, stop):
                 process.wait(timeout=1)
         if worker.ident is not None:
             worker.join(timeout=1)
+
+
+def _write(stream, path, out):
+    received = next_check = 0
+    first = b""
+    with _reader(stream, path, out, lambda: False, lambda: None) as chunks, path.open("xb") as file:
+        for chunk in chunks:
+            if chunk is None:
+                continue
+            if not received:
+                first = chunk[:4096]
+            if received + len(chunk) >= next_check:
+                out.ensure_space(SPACE_INTERVAL, received + SPACE_INTERVAL)
+                next_check = received + SPACE_INTERVAL
+            file.write(chunk)
+            received += len(chunk)
+            out.progress(0, received, None)
     return first, received
 
 
@@ -431,7 +460,7 @@ def _safe_title(title):
 def download(url, out, ffmpeg):
     try:
         return _download(url, out, ffmpeg)
-    except StreamlinkFailure as exc:
+    except (StreamlinkFailure, captures.RecordingError) as exc:
         return str(exc)
     except Exception:
         return "Streamlink couldn’t download this stream. Check the link and network connection."
@@ -445,47 +474,42 @@ def _download(url, out, ffmpeg):
     seconds = out.settings.get("recordSeconds", 0)
     if type(seconds) is not int or not 0 <= seconds <= MAX_RECORD_SECONDS:
         return "Choose a recording duration between 0 and 6 hours."
-    seconds = seconds if recording else 0
-    stop = (getattr(out.target, "stopRequested", None) if recording else None) or (lambda: False)
+    if recording:
+        return _record(url, parts, out, ffmpeg, seconds)
     out.poll()
-    with _session(ffmpeg, seconds) as session:
+    with _session(ffmpeg) as session:
         from streamlink.stream.dash.dash import DASHStream
 
         streams, metadata, plugin = _resolve(session, url, parts)
         out.poll()
+        getattr(out, "metadata", lambda *_: None)(metadata, "Streamlink")
         name, stream = _select(streams, out.settings)
         if isinstance(stream, DASHStream) and stream.video_representation and stream.audio_representation and not ffmpeg:
             return "Streamlink needs FFmpeg to save this stream’s video and audio together."
-        if not recording:
-            def cancelled():
-                out.poll()
-                return False
 
-            live, _ = _live(stream, cancelled)
-            if live is not False:
-                return "Choose Record live stream for a live or unclassified stream."
+        def cancelled():
+            out.poll()
+            return False
+
+        live, _ = _live(stream, cancelled)
+        if live is not False:
+            return "Choose Record live stream for a live or unclassified stream."
 
         kind = _kind(name, stream)
         audio_only = kind == "AUDIO" or (out.settings.get("quality") == "AUDIO" and not out.settings.get("stream"))
-        capture = uuid4().hex[:8] if recording else ""
-        identity = json.dumps([plugin, metadata.get("id") or url, name, audio_only, capture], ensure_ascii=False)
+        identity = json.dumps([plugin, metadata.get("id") or url, name, audio_only, ""], ensure_ascii=False)
         key = "s" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
-        if not recording and out.already_saved(key):
+        if out.already_saved(key):
             return ""
 
         title = _safe_title(metadata["title"])
-        if recording:
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
-            title = f"{title} [{stamp}-{capture}]"
         out.ensure_space(SPACE_INTERVAL, SPACE_INTERVAL)
         pending = out.folder / ".streamlink.part"
         result = None
         try:
-            if stop():
-                return "Recording stopped before media arrived."
-            first, size = _write(stream, pending, out, seconds, stop)
+            first, size = _write(stream, pending, out)
             if not size:
-                return "Recording stopped before media arrived." if stop() else "Streamlink received no media."
+                return "Streamlink received no media."
             if audio_only and kind != "AUDIO":
                 result = out.folder / f"{title}.mka"
                 _audio_file(ffmpeg, pending, result, size, out)
@@ -499,3 +523,94 @@ def _download(url, out, ffmpeg):
             pending.unlink(missing_ok=True)
             if result is not None:
                 result.unlink(missing_ok=True)
+
+
+def _record(url, parts, out, ffmpeg, seconds):
+    from streamlink.exceptions import StreamlinkError
+
+    segment = out.settings.get("segmentSeconds", 0)
+    if type(segment) is not int or not 0 <= segment <= MAX_RECORD_SECONDS:
+        return "Choose a part duration between 0 and 6 hours."
+    stop = getattr(out.target, "stopRequested", None) or (lambda: False)
+    journal = captures.Journal(out, ffmpeg, url)
+    deadline = None
+    last_hls = []
+
+    def start_timer():
+        nonlocal deadline
+        if seconds and deadline is None:
+            deadline = time.monotonic() + seconds
+
+    def stopped():
+        return stop() or (deadline is not None and time.monotonic() >= deadline)
+
+    def finish():
+        return "" if out.saved else "Recording stopped before media arrived."
+
+    try:
+        out.poll()
+        # Recover locally even if the source is no longer online. A recording
+        # started after recovery gets a new identity, never appended bytes.
+        if journal.recover():
+            return ""
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+        capture = uuid4().hex[:8]
+        for attempt, delay in enumerate((0, *RECONNECT_DELAYS)):
+            retry_at = time.monotonic() + delay
+            while (wait := retry_at - time.monotonic()) > 0:
+                out.poll()
+                if stopped():
+                    return finish()
+                time.sleep(min(wait, .2))
+            out.poll()
+            if stopped():
+                return finish()
+            with _session(ffmpeg) as session:
+                if attempt:
+                    # On a reconnect start close to the live edge, not three segments back.
+                    session.set_option("hls-live-edge", 1)
+                try:
+                    streams, metadata, _ = _resolve(session, url, parts)
+                except (StreamlinkError, OSError):
+                    continue
+                out.poll()
+                getattr(out, "metadata", lambda *_: None)(metadata, "Streamlink")
+                name, stream = _select(streams, out.settings)
+                if attempt and last_hls and out.saved:
+                    edge = []
+                    live, _ = _live(stream, stopped, edge)
+                    if live is False:
+                        return finish()
+                    if not edge or edge[0] <= last_hls[0]:
+                        continue
+                    session.set_option("hls-live-edge", min(edge[0] - last_hls[0], 10))
+                kind = _kind(name, stream)
+                audio = kind == "AUDIO" or (out.settings.get("quality") == "AUDIO"
+                                             and not out.settings.get("stream"))
+                title = f"{_safe_title(metadata['title'])} [{stamp}-{capture}]"
+                if attempt:
+                    title += f" - reconnect {attempt}"
+                out.ensure_space(SPACE_INTERVAL, SPACE_INTERVAL)
+                try:
+                    with _reader(stream, journal.source, out, stopped, start_timer, last_hls) as chunks:
+                        if segment:
+                            with closing(captures.split(chunks, ffmpeg, segment, audio, out.poll)) as packets:
+                                journal.write(packets, title, lambda _: "ts", audio, segment)
+                        else:
+                            journal.write(chunks, title, lambda first: _extension(stream, first, kind == "AUDIO"),
+                                          audio and kind != "AUDIO", 0)
+                except captures.Interrupted:
+                    continue
+                if stopped():
+                    return finish()
+                # Streamlink can report an empty read after network retries on
+                # an HLS playlist which has not signalled the end of the stream.
+                live, _ = _live(stream, stopped)
+                if live is False or live is None and not last_hls:
+                    return "" if out.saved else "Streamlink received no media."
+        if stopped():
+            return finish()
+        return ("Connection lost after three retries. Completed parts were kept." if out.saved
+                else "Cove couldn’t reconnect to the stream. Check your connection and retry.")
+    finally:
+        journal.close()

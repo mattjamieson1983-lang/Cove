@@ -1,8 +1,11 @@
 """Install verified upstream wheels while retaining Cove's bundled engines."""
+from contextlib import contextmanager
+from email.parser import BytesParser
 from functools import lru_cache
 import hashlib
 import importlib
 from importlib.metadata import PackageNotFoundError, version as installed_version
+from importlib.resources import files
 import json
 import os
 from pathlib import Path
@@ -21,18 +24,21 @@ import gallery_dl
 
 GALLERY = "gallery-dl"
 VIDEO = "yt-dlp"
-MODULES = {GALLERY: "gallery_dl", VIDEO: "yt_dlp"}
+STREAMLINK = "streamlink"
+MODULES = {GALLERY: "gallery_dl", VIDEO: "yt_dlp", STREAMLINK: STREAMLINK}
 BUNDLED = gallery_dl.__version__
 INDEX = "https://pypi.org/pypi"
 LIMIT = 12 * 1024 * 1024
-# Both engines cache imported extractors and state for their active downloads.
-# Keep a single lock around jobs and engine activation.
+# Gallery jobs can also invoke yt-dlp. Streamlink uses separate modules, so
+# a long recording shouldn't block gallery or video previews and updates.
 session_lock = threading.RLock()
-_update_lock = threading.Lock()
+_streamlink_idle = threading.Condition()
+_streamlink_users = 0
+_updates = {project: threading.Lock() for project in MODULES}
 _loaded = {}
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=len(MODULES))
 def _bundled(project):
     if project == GALLERY:
         return BUNDLED
@@ -112,11 +118,64 @@ def _select(root, project=GALLERY):
     raise ValueError("Module verification failed. Restored the bundled version.")
 
 
+def _check_streamlink_wheel(wheel, version):
+    # Only the upstream engine and its Python CLI may accompany the update.
+    # The XML parser and its native libraries always come from the signed APK.
+    dist = f"streamlink-{version}.dist-info/"
+    if not all(entry.startswith(("streamlink/", "streamlink_cli/", dist, f"streamlink-{version}.data/data/share/"))
+               and not entry.lower().endswith((".so", ".pyd", ".dll", ".dylib", ".pyc"))
+               and "\\" not in entry for entry in wheel.namelist()):
+        raise ValueError("Unexpected contents in the Streamlink update.")
+    try:
+        metadata = BytesParser().parsebytes(wheel.read(dist + "METADATA"), headersonly=True)
+        build = BytesParser().parsebytes(wheel.read(dist + "WHEEL"), headersonly=True)
+        wheel.getinfo("streamlink/plugins/_plugins.json")
+        wheel.getinfo(dist + "RECORD")
+    except KeyError:
+        raise ValueError("Incomplete Streamlink wheel.") from None
+    if (canonicalize_name(metadata.get("Name", "")) != STREAMLINK
+            or metadata.get("Version") != version
+            or build.get("Root-Is-Purelib", "").lower() != "true"
+            or build.get_all("Tag") != ["py3-none-any"]
+            or ".".join(map(str, sys.version_info[:3])) not in SpecifierSet(metadata.get("Requires-Python", ""))):
+        raise ValueError("Incompatible Streamlink wheel.")
+    _check_dependencies(metadata.get_all("Requires-Dist"), STREAMLINK)
+
+
+def _streamlink_compatible():
+    import streamlink.session.plugins as plugins
+    from streamlink.stream.dash.dash import DASHStream, now
+    from streamlink.stream.ffmpegmux import FFMPEGMuxer, MuxedStream
+    from streamlink.stream.hls import HLSStream, MuxedHLSStream, parse_m3u8
+    from streamlink.stream.http import HTTPStream
+    import streamlink_bridge
+
+    # Streamlink 8 reads the lazy plugin index through a filesystem Path.
+    # Supply its zip-backed equivalent, preserving upstream RECORD checks.
+    if hasattr(plugins, "_PLUGINSDATA_PATH"):
+        plugins._PLUGINSDATA_PATH = files("streamlink.plugins").joinpath("_plugins.json")
+
+    # Exercise the actual Cove session options and both plugin lookups offline.
+    with streamlink_bridge._session("", 0) as session:
+        return (all(callable(api) for api in (DASHStream.__reader__, now, FFMPEGMuxer.copy_to_pipe,
+                                              MuxedStream._open_streams, HLSStream, MuxedHLSStream,
+                                              parse_m3u8, HTTPStream))
+                and session.get_option("webbrowser") is False
+                and session.get_option("stream-passthrough-encrypted") is False
+                and "file://" not in session.http.adapters
+                and all(session.resolve_url(f"https://example.org/test.{ext}", follow_redirect=False)[0] == plugin
+                        for ext, plugin in (("m3u8", "hls"), ("mpd", "dash"))))
+
+
 def _load(version, path, project=GALLERY):
     name = MODULES[project]
     prior_path = _loaded.get(project)
     if prior_path == path and name in sys.modules:
         return sys.modules[name]
+    if path is not None and project == STREAMLINK:
+        # Revalidate on cold start too, as a newer APK may change native dependencies.
+        with ZipFile(path) as wheel:
+            _check_streamlink_wheel(wheel, version)
     if prior_path is not None:
         sys.path.remove(str(prior_path))
     if project == VIDEO:
@@ -132,11 +191,16 @@ def _load(version, path, project=GALLERY):
 
     _loaded[project] = path
     pkg = importlib.import_module(name)
-    actual = pkg.__version__ if project == GALLERY else importlib.import_module(name + ".version").__version__
+    actual = importlib.import_module(name + ".version").__version__ if project == VIDEO else pkg.__version__
     if Version(actual) != Version(version) or (path and not pkg.__file__.startswith(str(path) + "/")):
         raise ValueError(f"Unexpected {project} package version or location.")
     if project == GALLERY:
         compatible = pkg.extractor.find("https://example.org/test.jpg") and callable(pkg.job.DownloadJob)
+    elif project == STREAMLINK:
+        try:
+            compatible = path is None or _streamlink_compatible()
+        except Exception as exc:
+            raise ValueError("This Streamlink release is incompatible with Cove.") from exc
     else:
         compatible = callable(pkg.YoutubeDL) and callable(pkg.YoutubeDL.extract_info)
     if not compatible:
@@ -144,18 +208,50 @@ def _load(version, path, project=GALLERY):
     return pkg
 
 
+@contextmanager
+def _activation(project):
+    if project == STREAMLINK:
+        with _streamlink_idle:
+            _streamlink_idle.wait_for(lambda: not _streamlink_users)
+            yield
+    else:
+        with session_lock:
+            yield
+
+
 def current(root, project=GALLERY):
-    with session_lock:
+    with _streamlink_idle if project == STREAMLINK else session_lock:
+        if project == STREAMLINK and _streamlink_users:
+            return importlib.import_module(STREAMLINK)
         try:
             return _load(*_select(root, project), project)
         except Exception:
             (root / "active.json").unlink(missing_ok=True)
             _load(_bundled(project), None, project)
+            _cleanup(root)
             raise ValueError(f"Could not load the {project} update. Bundled engine restored. Retry the download.")
 
 
 def has_update(root, project):
     return _loaded.get(project) is not None or (root / "active.json").exists()
+
+
+@contextmanager
+def streamlink_session(gallery_dir):
+    """Allow previews during a recording, but don't replace modules used by either."""
+    global _streamlink_users
+    root = Path(gallery_dir).with_name(STREAMLINK)
+    with _streamlink_idle:
+        if not _streamlink_users and has_update(root, STREAMLINK):
+            current(root, STREAMLINK)
+        _streamlink_users += 1
+    try:
+        yield
+    finally:
+        with _streamlink_idle:
+            _streamlink_users -= 1
+            if not _streamlink_users:
+                _streamlink_idle.notify_all()
 
 
 def _valid_entries(wheel, project):
@@ -165,7 +261,8 @@ def _valid_entries(wheel, project):
     return (f"{name}/__init__.py" in wheel.namelist()
             and sum(e.file_size for e in entries) <= 64 * 1024 * 1024
             and len({e.filename for e in entries}) == len(entries)
-            and all(allowed.match(e.filename) and ".." not in e.filename.split("/")
+            and all((allowed.match(e.filename) or (project == STREAMLINK and e.filename.startswith("streamlink_cli/")))
+                    and ".." not in e.filename.split("/")
                     for e in entries)
             and not wheel.testzip())
 
@@ -180,7 +277,7 @@ def _commit(root, version, data, digest, project=GALLERY):
         with ZipFile(stage) as wheel:
             if not _valid_entries(wheel, project):
                 raise ValueError(f"Invalid {project} wheel.")
-        with session_lock:
+        with _activation(project):
             previous = _select(root, project)
             candidate = root / (digest + ".whl")
             os.replace(stage, candidate)
@@ -209,15 +306,18 @@ def _cleanup(root, keep=None):
 def manage(directory, action, wanted="", project=GALLERY):
     root = Path(directory)
     bundled = _bundled(project)
-    with _update_lock:
+    with _updates[project]:
         note = available = ""
         try:
             installed, _ = _select(root, project)
         except ValueError as error:
-            (root / "active.json").unlink(missing_ok=True)
+            with _activation(project):
+                (root / "active.json").unlink(missing_ok=True)
+                _load(bundled, None, project)
+                _cleanup(root)
             installed, note = bundled, str(error)
         if action == "reset":
-            with session_lock:
+            with _activation(project):
                 _load(bundled, None, project)
                 (root / "active.json").unlink(missing_ok=True)
                 _cleanup(root)

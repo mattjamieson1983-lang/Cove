@@ -171,9 +171,10 @@ def inspect(modules, url, backend, media, control, ffmpeg, settings="{}",
         if control.cancelled():
             return "{}"
         if backend == "STREAMLINK":
-            import streamlink_bridge
+            with engine.streamlink_session(Path(modules)):
+                import streamlink_bridge
 
-            return json.dumps(streamlink_bridge.inspect(url, control, ffmpeg, json.loads(settings)))
+                return json.dumps(streamlink_bridge.inspect(url, control, ffmpeg, json.loads(settings)))
         if backend == "CYBERDROP":
             import cyberdrop_bridge
 

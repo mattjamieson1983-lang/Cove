@@ -20,7 +20,9 @@ data class EngineState(
     val message: String = "", val busy: String = "", val failed: Boolean = false
 )
 
-enum class PythonEngine(val project: String) { GALLERY("gallery-dl"), VIDEO("yt-dlp") }
+enum class PythonEngine(val project: String) {
+    GALLERY("gallery-dl"), VIDEO("yt-dlp"), STREAMLINK("streamlink")
+}
 
 @Keep
 class PreviewControl(private val job: Job) {

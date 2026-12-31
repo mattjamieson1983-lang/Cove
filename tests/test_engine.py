@@ -8,11 +8,14 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import BaseHTTPRequestHandler, HTTPServer, SimpleHTTPRequestHandler
+from importlib.metadata import distribution
+from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import downloader
 import engine
@@ -69,6 +72,26 @@ class LocalImage(BaseHTTPRequestHandler):
 class LocalVideo(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+
+def streamlink_wheel(version="99.0.0", *, dependency="lxml>=5", omit="", extra=""):
+    """Build a test update using the installed Streamlink library, without contacting PyPI."""
+    dist = distribution("streamlink")
+    output = io.BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as wheel:
+        for file in dist.files:
+            if (file.parts[0] not in ("streamlink", "streamlink_cli") or file.suffix == ".pyc"
+                    or str(file) in ("streamlink/_version.py", omit)):
+                continue
+            wheel.writestr(str(file), file.read_binary())
+        if extra:
+            wheel.writestr(extra, b"")
+        wheel.writestr("streamlink/_version.py", f'__version__ = "{version}"')
+        metadata = f"streamlink-{version}.dist-info/"
+        wheel.writestr(metadata + "METADATA", f"Name: streamlink\nVersion: {version}\nRequires-Dist: {dependency}\n")
+        wheel.writestr(metadata + "WHEEL", "Root-Is-Purelib: true\nTag: py3-none-any\n")
+        wheel.writestr(metadata + "RECORD", dist.read_text("RECORD"))
+    return output.getvalue()
 
 
 class EngineTests(unittest.TestCase):
@@ -379,3 +402,96 @@ class EngineTests(unittest.TestCase):
         with patch.object(engine, "_fetch", return_value=json.dumps(payload)):
             with self.assertRaisesRegex(ValueError, "incompatible"):
                 engine.manage(self.root, "check")
+
+    @unittest.skipUnless(find_spec("streamlink"), "Streamlink needed")
+    def test_streamlink_update_preflight_activation_and_rollback(self):
+        root = self.folder / engine.STREAMLINK
+        project = engine.STREAMLINK
+        gallery = engine.current(self.root)
+        video = engine.current(self.folder / engine.VIDEO, engine.VIDEO)
+        bundled = engine.current(root, project).__version__
+        data = streamlink_wheel()
+        digest = hashlib.sha256(data).hexdigest()
+        self.addCleanup(engine.manage, root, "reset", project=project)
+        with patch.object(engine, "_release", return_value=("99.0.0", "test URL", digest)), \
+                patch.object(engine, "_fetch", return_value=data):
+            offer = json.loads(engine.manage(root, "check", project=project))
+            self.assertEqual(offer["bundled"], bundled)
+            self.assertEqual(offer["available"], "99.0.0")
+            self.assertFalse(root.exists())
+            engine.manage(root, "install", offer["available"], project)
+
+        # Simulate startup with the installed wheel still selected on disk.
+        engine._load(bundled, None, project)
+        with engine.streamlink_session(self.root):
+            import streamlink
+            import streamlink_bridge
+            self.assertEqual("99.0.0", streamlink.__version__)
+            self.assertTrue(streamlink.__file__.startswith(str(root / (digest + ".whl")) + "/"))
+            with streamlink_bridge._session("", 0) as session:
+                self.assertIn("dash", session.plugins.get_names())
+                self.assertIn("hls", session.plugins.get_names())
+                self.assertNotIn("file://", session.http.adapters)
+            self.assertIs(gallery, engine.current(self.root))
+            self.assertIs(video, engine.current(self.folder / engine.VIDEO, engine.VIDEO))
+        # Missing plugins must never displace a working update.
+        invalid = streamlink_wheel("99.0.1", omit="streamlink/plugins/dash.py")
+        with self.assertRaisesRegex(ValueError, "incompatible"):
+            engine._commit(root, "99.0.1", invalid, hashlib.sha256(invalid).hexdigest(), project)
+        self.assertEqual(engine.current(root, project).__version__, "99.0.0")
+        self.assertEqual([root / (digest + ".whl")], list(root.glob("*.whl")))
+
+        rolled_back = json.loads(engine.manage(root, "reset", project=project))
+        self.assertEqual(rolled_back["version"], bundled)
+        self.assertEqual(engine.current(root, project).__version__, bundled)
+        self.assertFalse(engine.has_update(root, project))
+        self.assertFalse(list(root.glob("*.whl")))
+
+    @unittest.skipUnless(find_spec("streamlink"), "Streamlink needed")
+    def test_streamlink_cannot_replace_apk_dependencies(self):
+        root = self.folder / engine.STREAMLINK
+        for case in (dict(dependency="lxml>=99"), dict(extra="streamlink/libxml2.so"),
+                     dict(extra="streamlink_cli/../lxml/__init__.py"), dict(extra="lxml/__init__.py")):
+            with self.subTest(case=case):
+                data = streamlink_wheel(**case)
+                with self.assertRaises(ValueError):
+                    engine._commit(root, "99.0.0", data, hashlib.sha256(data).hexdigest(), engine.STREAMLINK)
+                self.assertFalse(engine.has_update(root, engine.STREAMLINK))
+                self.assertFalse(list(root.glob("*.whl")))
+
+    @unittest.skipUnless(find_spec("streamlink"), "Streamlink needed")
+    def test_streamlink_previews_can_overlap_recording_and_reset_waits(self):
+        root = self.folder / engine.STREAMLINK
+        waiting = threading.Event()
+
+        def reset():
+            waiting.set()
+            return engine.manage(root, "reset", project=engine.STREAMLINK)
+
+        def preview_session():
+            with engine.streamlink_session(self.root):
+                return engine.current(root, engine.STREAMLINK).__version__
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with engine.streamlink_session(self.root):
+                reset_job = pool.submit(reset)
+                self.assertTrue(waiting.wait(3))
+                self.assertEqual(engine._bundled(engine.STREAMLINK), pool.submit(preview_session).result(timeout=5))
+                self.assertFalse(reset_job.done())
+            self.assertIn("restored", json.loads(reset_job.result(timeout=5))["note"])
+
+    @unittest.skipUnless(find_spec("streamlink"), "Streamlink needed")
+    def test_streamlink_corrupt_wheel_restores_bundled_engine(self):
+        project = engine.STREAMLINK
+        root = self.folder / project
+        data = streamlink_wheel()
+        digest = hashlib.sha256(data).hexdigest()
+        self.addCleanup(engine.manage, root, "reset", project=project)
+        engine._commit(root, "99.0.0", data, digest, project)
+        (root / (digest + ".whl")).write_bytes(b"interrupted")
+        with self.assertRaisesRegex(ValueError, "Bundled engine restored"):
+            with engine.streamlink_session(self.root):
+                self.fail("An invalid wheel was activated")
+        self.assertFalse(engine.has_update(root, project))
+        self.assertFalse(list(root.glob("*.whl")))
+        self.assertEqual(engine.current(root, project).__version__, engine._bundled(project))

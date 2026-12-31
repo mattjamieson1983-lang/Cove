@@ -49,6 +49,28 @@ class _Output(logging.Handler):
         self.storage_total = None
         self.storage_at = 0
 
+    def metadata(self, data, engine_name):
+        callback = getattr(self.target, "metadata", None)
+        if callback is None:
+            return
+        def value(*keys, limit=500):
+            for key in keys:
+                item = data.get(key)
+                if isinstance(item, dict):
+                    item = item.get("name") or item.get("username")
+                if isinstance(item, (tuple, list)):
+                    item = ", ".join(str(k) for k in item[:50] if isinstance(k, str))
+                if isinstance(item, (str, int, float)) and item:
+                    return str(item)[:limit]
+            return ""
+        callback(json.dumps({
+            "engine": engine_name, "title": value("title", "filename"),
+            "creator": value("uploader", "author", "artist", "user", "username", "channel"),
+            "description": value("description", "caption", "content", "text", limit=12000),
+            "tags": value("tags"), "published": value("upload_date", "release_date", "timestamp"),
+            "codec": value("vcodec", "acodec"), "collection": value("playlist_title", "album"),
+        }))
+
     def emit(self, record):
         self.report(record.getMessage())
 
@@ -271,6 +293,12 @@ def _video_download(url, out, ffmpeg):
                 path = audio
             subtitles = [sub["filepath"] for sub in (info.get("requested_subtitles") or {}).values()
                          if sub.get("filepath")]
+            out.metadata(info, "yt-dlp")
+            if out.settings.get("archiveMode"):
+                for thumb in reversed(info.get("thumbnails") or ()):
+                    if thumb.get("filepath") and Path(thumb["filepath"]).is_file():
+                        subtitles.append(thumb["filepath"])
+                        break
             out.success(path, _video_key(info, out.settings), subtitles)
             return [], info
 
@@ -293,8 +321,9 @@ def _video_download(url, out, ffmpeg):
         "progress_hooks": [progress],
         "postprocessor_hooks": [progress],
         "match_filter": match,
-        "writesubtitles": bool(languages),
-        "subtitleslangs": languages,
+        "writethumbnail": bool(out.settings.get("archiveMode")),
+        "writesubtitles": bool(languages) or bool(out.settings.get("archiveMode")),
+        "subtitleslangs": languages or (["all", "-live_chat"] if out.settings.get("archiveMode") else []),
         "subtitlesformat": "vtt/srt/best",
     })
     with YoutubeDL(options) as ydl:
@@ -335,9 +364,10 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
     video_dir = gallery_dir.with_name(engine.VIDEO)
     try:
         if backend == "STREAMLINK":
-            import streamlink_bridge
+            with engine.streamlink_session(Path(modules)):
+                import streamlink_bridge
 
-            return streamlink_bridge.download(url, out, ffmpeg)
+                return streamlink_bridge.download(url, out, ffmpeg)
         if backend == "CYBERDROP":
             import cyberdrop_bridge
 
@@ -430,6 +460,7 @@ def _gallery_download(modules, url, out, use_video_fallback, ffmpeg):
                 if size := _size(data.get("filesize")):
                     out.ensure_space(size, size)
                 out.key = key
+                out.metadata(data, "gallery-dl")
                 super().handle_url(link, data)
 
             def handle_queue(self, link, data):
