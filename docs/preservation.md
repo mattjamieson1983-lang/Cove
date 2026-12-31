@@ -97,13 +97,31 @@ Use **Settings → Backup and restore → Incremental** for a growing collection
 
 **Keep the entire backup folder together.** A snapshot ZIP refers to shared `cove-media-*.zip` files. Deleting one media ZIP can break many snapshots. Removing an item from Library leaves earlier snapshots intact. New or interrupted uploads can leave unreferenced files. Use **Start a new set** to re-upload the library after losing the previous index or changing the passphrase. Keep the old set until you have checked its replacement.
 
-For WebDAV, use a server that supports HTTPS GET, streamed PUT and HEAD. Folder browsing uses a depth-one PROPFIND request. If listing is unavailable, enter the exact snapshot name. Android folder providers need persistent access, stable file names and directory listings. Backups run in one direction. Cove never mirrors deletions back to your files.
+For WebDAV, use a server that supports HTTPS GET, streamed PUT and HEAD. Folder browsing uses a depth-one PROPFIND request. If listing is unavailable, enter the exact snapshot name. Android folder providers need persistent access, stable file names and directory listings. Full ZIP and incremental backups run in one direction. For exchanging new media between devices, use Sync.
 
 ### Daily backups
 
 Choose the backup mode, destination and encryption settings. **Enable daily checks** saves the schedule, including credentials protected by Android Keystore. Use **Replace schedule with these settings** after changing the options. Daily jobs run while charging on an unmetered network, subject to Android scheduling. Full backups run on catalog or included app data changes. Incremental checks can also replace missing or truncated objects when the local source still matches. **Daily integrity check** in Library is a separate option.
 
 To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
+
+## Two-way media sync
+
+Use **Settings → Backup and restore → Sync** to exchange new files between Android devices. Keep a separate backup for recovery. Sync collects files from every device that shares the folder.
+
+1. Choose a dedicated folder through Android’s picker or enter an HTTPS WebDAV directory. It must be accessible from both devices. A shared provider must support folder listings, reads and writes, including PROPFIND for WebDAV.
+2. Create a unique passphrase with at least 12 characters. Enter it twice and store it separately. Use the same passphrase on every device. Only share the folder and passphrase with devices you trust.
+3. Tap **Review changes**. Cove verifies your local files and reads the encrypted lists in the shared folder. Review the counts, byte totals and sample names for **Send** and **Receive**. Your first sync can send your whole verified library.
+4. Tap **Sync now**. New media and its initial metadata are encrypted with AES-256 ZIP protection. Incoming files are checked and saved in **Downloads/Cove/Restored**. Local originals stay in place. Set up the next device with the same folder and passphrase, then sync again on the first device to receive its additions.
+5. For background transfers, select **Set up daily sync** and review the changes before enabling it. This authorizes future additions in both directions while charging on an unmetered network. Android Keystore protects the saved settings. Daily sync and daily backup have separate schedules.
+
+<img src="screenshots/sync-review.png" alt="Reviewing two outgoing files and their total size before syncing on Android" width="32%">
+
+**What stays local.** Two files with the same name and different contents both survive. Identical bytes are matched by SHA-256, so additional names for the same content do not create extra copies. Subsequent edits to tags and favourites stay on the device. Sync excludes engine settings, subscriptions, download history and credentials. Media metadata can still reveal private details.
+
+**Removing an item can bring it back on the next sync.** Cove keeps the shared copy and never propagates deletions. Turn off daily sync before removing files you want to keep off your phone. A missing or changed entry with a known checksum stays flagged for repair. Use **Repair from snapshot** if you have a matching backup.
+
+Each transfer adds new `cove-media-*.zip` files and publishes a `cove-sync-*.zip` list after checking the uploads. Keep the folder intact. Devices writing at the same time can create redundant uploads, which later scans match by content. If a folder changes during review, review again. A wrong passphrase or damaged list stops the operation. To change the passphrase, start in a new folder. Sync supports up to 50,000 unique files per folder and reads every sync list on each scan.
 
 ## Using other tools
 

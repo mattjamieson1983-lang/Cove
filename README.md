@@ -2,13 +2,13 @@
   <img src="docs/branding/cove-banner.png" width="100%" alt="Cove">
 </p>
 
-Save galleries, playlists, live streams and web pages on Android. Search your collection, check that the files are intact and make a verified backup you can take to another device.
+Save galleries, playlists, live streams and web pages on Android. Search your collection, verify files, sync media across devices and recover from local or WebDAV backups.
 
 Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your device in one APK.
 
 **Android 10+ · ARM64 and x86-64**
 
-[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.1.0/Cove-2.1.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.1.0/Cove-2.1.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.2.0/Cove-2.2.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.2.0/Cove-2.2.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
@@ -23,8 +23,9 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 3. **Watch for changes.** Open **Sources** to follow a gallery, playlist or RSS/Atom feed, or to schedule a recording. Review recent listing changes and optionally keep new copies of edited items.
 4. **Keep a second copy.** Open **Settings → Backup and restore**. Use **Full ZIP** for a portable copy or **Incremental** to reuse media in an Android folder or on a WebDAV server. Each new upload is verified. Set a passphrase to encrypt the backup and optionally include app data.
 5. **Recover files.** Search an incremental snapshot with **Choose files to restore** and check the total size before saving copies. Use **Repair from snapshot** to recover exact matches for missing or changed files. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
+6. **Sync between devices.** In **Backup and restore → Sync**, use the same dedicated folder and passphrase on each device. Review what will move in each direction, then sync once or turn on daily sync. Files with different contents are kept separately.
 
-[Preservation guide](docs/preservation.md) · [Incremental backups and repair](docs/preservation.md#incremental-backups-and-repair) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.1.0)
+[Preservation guide](docs/preservation.md) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Incremental backups and repair](docs/preservation.md#incremental-backups-and-repair) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.2.0)
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="31%" alt="Library health showing verification, storage, weekly additions and top sources">
@@ -112,7 +113,7 @@ Open **Settings → Download engines** and select **Check for updates** under **
 - The bundled copy always remains in the APK. A newer bundled release supersedes an older installed wheel. Corrupt installations are deactivated and can be checked again in Settings.
 - This model trusts PyPI and each project’s publisher. A package digest checks integrity against PyPI metadata. It is not an independent publisher signature. Updated Python code runs with Cove’s privileges. New native dependencies or Python changes require an APK update.
 
-The Cove APK includes **FFmpeg and ffprobe**. To update them, install a newer Cove release over your existing installation. The three Python engines update independently in Settings.
+The Cove APK includes **FFmpeg and ffprobe**. Tap **Settings → FFmpeg** to check for a newer stable Cove release on GitHub. Cove offers a compatible APK for your device. Open the download and confirm the update in Android, or use Obtainium. The three Python engines update independently in Settings.
 
 ## Data and permissions
 
@@ -145,7 +146,7 @@ Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your release 
 
 ## Verification
 
-Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, snapshot reuse and repair, storage estimates and rendering at multiple display and font sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
+Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, snapshot reuse and repair, two-way sync, update selection, storage estimates and rendering at multiple display and font sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv .venv
@@ -169,7 +170,7 @@ COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s t
 - `app/src/main/python/aria2_bridge.py` connects the optional native downloader to yt-dlp and Cove’s queue.
 - `app/src/main/python/streamlink_bridge.py` resolves streams and records or saves them through Cove’s queue.
 - `app/src/main/python/recording.py` handles local recording recovery and segmented capture.
-- `Library.kt`, `Subscriptions.kt` and the `Backup*.kt` files implement the catalog, background checks and portable backups.
+- `Library.kt`, `Subscriptions.kt`, `MediaSync.kt` and the `Backup*.kt` files implement the catalog, background checks, media sync and portable backups.
 - `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
 - `app/src/main/res/drawable` contains the original vector illustrations and icons.
 
