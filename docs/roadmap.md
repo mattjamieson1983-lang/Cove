@@ -6,6 +6,7 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 | Release | What you can do |
 | --- | --- |
+| [2.5](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.5.0) | [Update all engines](../README.md#updating-download-engines) in Settings. [Review storage](preservation.md#review-storage) for local duplicates, shared file references and missing backup media. |
 | [2.4](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.4.0) | See [file history](preservation.md#read-a-files-history), [check archive folders](preservation.md#verify-an-archive-folder) and review [scheduled job failures](preservation.md#check-scheduled-jobs). |
 | [2.3](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.3.0) | [Find moved files](preservation.md#find-moved-files), link folders, export CSV or JSON reports and check an existing full backup without restoring it. |
 | [2.2](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.2.0) | [Sync new media](preservation.md#two-way-media-sync) through an encrypted shared folder or WebDAV and check for single-APK updates. |
@@ -14,6 +15,7 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 ## Next priorities
 
-- **Storage review.** Identify unused snapshot media and duplicate copies. Start with a read-only report that explains why a file was flagged.
+- **Full ZIP recovery.** Search a complete backup before restoring and recover only the selected media.
+- **Portable archives.** Rebuild library entries from verified Archive mode folders, retaining their original source information.
 
 These priorities can change as testing and user feedback reveal gaps. [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues) with your Cove version, Android version and storage provider. Leave out private URLs, passwords and backup contents.

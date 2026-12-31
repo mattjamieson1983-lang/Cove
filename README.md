@@ -8,7 +8,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 
 **Android 10+ · ARM64 and x86-64**
 
-[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.4.0/Cove-2.4.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.4.0/Cove-2.4.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.5.0/Cove-2.5.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.5.0/Cove-2.5.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
@@ -26,8 +26,9 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 6. **Sync between devices.** In **Backup and restore → Sync**, use the same dedicated folder and passphrase on each device. Review what will move in each direction, then sync once or turn on daily sync. Files with different contents are kept separately.
 7. **Find moved files.** Choose **Library → + → Scan a folder** to reconnect missing entries by their original size and SHA-256 value. Review new files before linking them. Export a CSV or JSON file report from **Library health**.
 8. **Investigate changes.** Open a file’s history to see previous checks, repairs and recorded differences. Choose **Library health → Verify archive folder** to include sidecars in an archive check. Turn on optional **Failure alerts** in **Backup and restore** to catch scheduled backup or sync failures.
+9. **Review storage.** Compare duplicate groups in **Library health**. In **Backup and restore**, review media ZIPs against all visible snapshot and sync records without changing any files.
 
-[Preservation guide](docs/preservation.md) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.4.0)
+[Preservation guide](docs/preservation.md) · [Storage review](docs/preservation.md#review-storage) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.5.0)
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="31%" alt="Library health showing verification, storage, weekly additions and top sources">
@@ -44,7 +45,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 | **Recover transfers** | Retry failed jobs in place. Cove checks the server’s file validator before reusing partial bytes for eligible direct links. |
 | **Save on your terms** | Choose a folder, save links for later, or wait for an unmetered connection. Cove checks local space for downloads, merges, and file saving. |
 | **Record live streams** | Preview available Streamlink qualities and set a recording length, split into parts, or finish and save from the queue. |
-| **Keep engines current** | Update or roll back gallery-dl, yt-dlp and Streamlink in Settings. FFmpeg, ffprobe, and optional aria2 acceleration ship with Cove. |
+| **Keep engines current** | Use **Update all engines** in Settings or update and roll back individual modules. FFmpeg, ffprobe and optional aria2 acceleration ship with Cove. |
 
 ## Install and use
 
@@ -108,7 +109,13 @@ Streamlink 8.7.0 uses its HTTP, HLS, and DASH readers. Cove uses its bundled FFm
 
 ## Updating download engines
 
-Open **Settings → Download engines** and select **Check for updates** under **gallery-dl**, **yt-dlp** or **Streamlink**. Choose **Install** when a compatible version appears. Each engine can independently **Restore bundled version**. Changes apply after active downloads finish. Cove ships with gallery-dl 1.32.23, yt-dlp 2026.12.12 and Streamlink 8.7.0.
+<img src="docs/screenshots/engine-updates.png" alt="Update all engines with a summary and separate controls for each module" width="34%">
+
+Tap **Settings → Download engines → Update all engines** to check and install compatible updates for gallery-dl, yt-dlp and Streamlink. Cove works through the engines in order. If one fails, the others still get checked. You can leave Settings and come back to see the results while Cove is running. Review a failed engine’s message and retry it individually.
+
+The same button checks for a stable Cove release on GitHub. FFmpeg, ffprobe and aria2 update with the signed Cove APK. Review an available release before downloading it. Android asks before installing the app update.
+
+To update one engine, select **Check for updates** on its card and choose **Install** when a compatible version appears. Each engine can independently **Restore bundled version**. Changes apply after active downloads finish. Cove ships with gallery-dl 1.32.23, yt-dlp 2026.12.12 and Streamlink 8.7.0.
 
 - The updater contacts the corresponding PyPI project over HTTPS on request. It accepts stable, non-yanked pure-Python wheels served by files.pythonhosted.org. It checks runtime and dependency compatibility, download size, the SHA-256 digest published by PyPI and the wheel structure.
 - A verified wheel stays in app-private, non-backed-up storage. Python imports it directly. The updater checks the package version, module path and basic extractor API before atomically switching the active manifest. The switch waits for the current job. A failed preflight keeps the old installation.

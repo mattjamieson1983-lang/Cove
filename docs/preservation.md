@@ -150,6 +150,31 @@ Choose the backup mode, destination and encryption settings. **Enable daily chec
 
 To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
 
+## Review storage
+
+### Local duplicates
+
+Run **Verify all** in Library, then open **Library health**. If multiple entries match, select the duplicate estimate or **Review shared file references**. Cove groups unflagged entries by recorded SHA-256 and size, largest estimated additional copies first.
+
+**Separate locations only** hides groups where all entries point to the same storage URI. Tap a group to search the library for that checksum. Search can also find flagged entries with that original checksum. Two distinct Android URIs can refer to the same physical file, so actual disk use can differ. Removing a library entry does not free space occupied by its media.
+
+### Backup folders and WebDAV
+
+<img src="screenshots/backup-storage.png" alt="Sample backup storage report with a missing ZIP and a ZIP with no visible reference" width="34%">
+
+1. In **Settings → Backup and restore**, choose **Incremental** or **Sync**. Select the dedicated Android folder or enter the HTTPS WebDAV directory. Enter the passphrase if the records are encrypted. All snapshot and sync records in the directory must be readable using the same settings.
+2. Choose **Review backup storage**. Cove reads every visible snapshot and sync index, including older snapshots outside the recent list. It compares references to the directory listing and checks again for changes before returning the report. It reads no media ZIP payloads and makes no changes.
+3. Review the counts, then use a filter to inspect each type of finding. A reference is one entry in a snapshot or sync record. Several references can point to one ZIP. The total counts listed media ZIPs once each, excludes indexes and full backups, and omits sizes the provider could not report.
+
+| Finding | What to do |
+| --- | --- |
+| Missing media ZIP | Check that the folder is available and the listing is complete. Verify the affected snapshots and keep another known-good backup. |
+| Unexpected ZIP size | The provider reports a different size than the record. Verify the snapshot before relying on it. |
+| No visible reference | Keep the ZIP. A transfer could still be in progress or a reference could be hidden or renamed. |
+| Separate copy in use | Two ZIPs describe the same original contents. Each has a reference, so keep both. |
+
+The review stops if an index is unreadable, the folder listing changes during review or records disagree about the same object. The review supports up to 5,000 indexes and 100,000 referenced media ZIPs. A WebDAV server must support directory listings with PROPFIND. The review cannot confirm file contents or see records the provider hides. Use **Verify snapshot** for a full content check.
+
 ## Check scheduled jobs
 
 **Settings → Backup and restore** shows the last successful check and latest result for each enabled backup or sync schedule. A successful check can mean there was nothing new to send. Periodically verify a backup or test restoring a sample to make sure the copy is still usable.
