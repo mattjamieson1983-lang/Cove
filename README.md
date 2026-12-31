@@ -8,7 +8,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 
 **Android 10+ · ARM64 and x86-64**
 
-[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.0.0/Cove-2.0.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.0.0/Cove-2.0.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.1.0/Cove-2.1.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.1.0/Cove-2.1.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
@@ -19,14 +19,15 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 ## Preserve a collection
 
 1. **Save the originals.** In **Download options**, turn on **Archive mode** to save media alongside source details, descriptions, metadata and a SHA-256 manifest. Choose **Best video** for the highest available quality or select a specific format in Preview.
-2. **Organize and verify.** Open **Library** to search by title, creator, tag or date. Long-press to select files. Choose **Verify all** to find changed, missing or inaccessible copies. Clearing the queue keeps your library.
-3. **Watch for changes.** Open **Sources** to follow a gallery, playlist or RSS/Atom feed, or to schedule a recording. Choose when Android can start a check and whether to save media.
-4. **Keep a second copy.** Open **Settings → Backup and restore**. Select a folder or HTTPS WebDAV server. Cove reads the saved ZIP back to verify it. Set an archive passphrase to encrypt the backup and optionally include settings and history.
+2. **Organize and verify.** Open **Library** to search by title, creator, tag or date. Long-press to select files. Choose **Verify all** to find changed, missing or inaccessible copies. Tap the chart icon for **Library health**, storage by type and recent activity. Clearing the queue keeps your library.
+3. **Watch for changes.** Open **Sources** to follow a gallery, playlist or RSS/Atom feed, or to schedule a recording. Review recent listing changes and optionally keep new copies of edited items.
+4. **Keep a second copy.** Open **Settings → Backup and restore**. Use **Full ZIP** for a portable copy or **Incremental** to reuse media in an Android folder or on a WebDAV server. Each new upload is verified. Set a passphrase to encrypt the backup and optionally include app data.
+5. **Repair damaged files.** Select an incremental snapshot and choose **Repair from snapshot** to recover exact matches. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
 
-[Read the preservation guide](docs/preservation.md) for template examples, backup limits, restoration and recording recovery.
+[Preservation guide](docs/preservation.md) · [Incremental backups and repair](docs/preservation.md#incremental-backups-and-repair) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.1.0)
 
 <p align="center">
-  <img src="docs/screenshots/library.png" width="31%" alt="Library with filters, search and file verification">
+  <img src="docs/screenshots/dashboard.png" width="31%" alt="Library health showing verification, storage, weekly additions and top sources">
   <img src="docs/screenshots/subscriptions.png" width="31%" alt="Subscription status, network and charging requirements and retries">
   <img src="docs/screenshots/backup.png" width="31%" alt="Backups to a folder or WebDAV with optional encryption">
 </p>
@@ -89,7 +90,7 @@ Cove’s outline launcher icon follows your wallpaper when **Themed icons** is e
 
 - yt-dlp handles accessible direct audio and video, HLS, and DASH. Cove uses the downloader's native HTTP support for segments.
 - Turn on **Use aria2** in **Download options** to use multiple connections for eligible direct HTTP(S) transfers through yt-dlp. Select **yt-dlp** explicitly to accelerate a direct file link. Hosts that serve a single stream can still download through one connection. [aria2 build and source](docs/aria2.md)
-- Choose **Best video**, **Up to 1080p**, **Up to 720p**, or **Audio only** for yt-dlp. Audio only saves an original audio stream where available or extracts the original track into a Matroska audio file. Enter subtitle language codes to save available subtitles beside the video.
+- Choose **Best video**, **Up to 1080p**, **Up to 720p**, or **Audio only** for yt-dlp. Quality controls adapt to the available width and your Android text size. Audio only saves an original audio stream where available or extracts the original track into a Matroska audio file. Enter subtitle language codes to save available subtitles beside the video.
 - The bundled FFmpeg 8.1.4 tools merge separate streams and remux common containers such as MP4, WebM and Matroska. The Android build is configured for local files. When the executables are unavailable, Cove uses a single compatible stream.
 - Cove bundles yt-dlp 2026.12.12 with its `default` Python extra. Deno's upstream releases have no Android build. Cove uses the standard HTTP clients and does not offer browser impersonation, site challenge bypasses, a sign-in flow or DRM playback. Some otherwise listed sites need capabilities outside this build.
 
@@ -149,7 +150,7 @@ Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your release 
 
 ## Verification
 
-Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, storage estimates and rendering at two phone sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
+Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, snapshot reuse and repair, storage estimates and rendering at multiple display and font sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv .venv

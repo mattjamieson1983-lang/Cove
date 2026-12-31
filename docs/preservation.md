@@ -30,13 +30,23 @@ Lake-at-dawn-36ac718d4a/
 
 **Skip already downloaded** uses the source item and destination to avoid another download. Changing the template or enabling Archive mode starts a separate record of saved items. **Reuse identical files** checks the bytes of an existing copy in the same storage location before sharing its file reference. Reuse is off for recordings and Archive mode. Removing a shared file outside Cove affects every reference to it.
 
+## Choose a video quality
+
+Cove measures each label with the current Android font scale. The yt-dlp and Streamlink controls can use two columns on phones, a single column for larger text, or a single row on wide screens. Selecting a quality keeps the positions stable.
+
+<p>
+  <img src="screenshots/quality.png" width="38%" alt="Two rows of quality controls at phone width">
+  <img src="screenshots/quality-large.png" width="26%" alt="Quality buttons at 170 percent text scale">
+</p>
+
 ## Check and organize
 
 Open **Library** to search by words in a name, title, creator, host, date, collection, tags or checksum. Tap an item to play or view supported media, inspect details, mark a favorite or edit tags. Long-press to select several items. **Similar** compares small image fingerprints when available. Similarity can produce false matches and never deletes anything.
 
 - **Verify all** reads files again and compares their sizes and SHA-256 values. A changed file keeps its original baseline. An unavailable file may need a storage grant or a connected provider. A checksum records byte changes. It cannot establish that a source was authentic.
 - **Download again** on an eligible damaged item requests another copy using the saved source. This can fetch a collection or a newer version. Old links can expire. To recover exact bytes, restore a verified backup. Live events cannot be recreated from a URL.
-- **Storage and checks** shows usage by type, available space and a library size limit in MB. The limit applies to download estimates for cataloged media. Temporary files, metadata and backups need additional space. Android can display storage alerts if notifications are allowed.
+- Tap the chart icon for **Library health**. Review flagged files, see cataloged bytes by media type and inspect the past seven days of additions. The duplicate estimate counts separate file references with identical checksums, excluding known damaged files. A shared URI counts once. Tap a source to filter the library.
+- **Library health → Storage and checks** lets you set a library size limit in MB or schedule daily verification. The limit applies to download estimates for cataloged media. Temporary files, metadata and backups need additional space. Android can display storage alerts if notifications are allowed.
 - Clearing download history removes associated partial files. **Remove** in Library forgets the selected entries and excludes them from future backups. Neither action deletes finished originals.
 
 Use **Library → +** to link files through Android’s document picker. Linked files stay where they are, and Cove needs continued read access. You can also enter an HTTPS address to save a static MHTML snapshot through Android WebView. JavaScript, local files and content access are disabled. Dynamic pages, sign-in flows and embedded media may be incomplete.
@@ -45,9 +55,10 @@ Use **Library → +** to link files through Android’s document picker. Linked 
 
 Choose **Sources → Add source** and paste a gallery, playlist, RSS/Atom feed or stream URL. Pick a one-time delay or repeat interval. You can require charging, an unmetered network or an overnight start between midnight and 6 am local time.
 
-- Disable **Save new items** to monitor only. When saving is on, the first check includes existing items. Gallery and playlist comparisons use preview keys and titles for up to 100 listed items. Saving uses the download engine and its duplicate tracking.
+- Disable **Save new items** to monitor only. When saving is on, the first check includes existing items. Gallery and playlist checks compare up to 100 preview entries by identity, title and available metadata. Depending on the source this can include dimensions, duration, publication dates, size, creator and description. Saving uses the download engine and its duplicate tracking.
 - Feed checks accept up to 200 entries from an HTTPS feed up to 2 MB. The feed host is allowed by default. Add trusted enclosure hosts explicitly. Use the final feed URL because the feed reader rejects redirects.
-- A missing item may simply have moved outside the preview window. Cove keeps local copies. Comparisons detect listing changes and may miss remote edits that leave the listing unchanged.
+- Open **Change history** to review up to 20 recent changes. Each entry includes totals and sample titles. An unlisted item might have moved outside the preview. Cove keeps your local copies. Changes to the underlying bytes may go undetected if listing details stay the same.
+- On a gallery or playlist with automatic saving enabled, turn on **Save edited items** to request a fresh copy when details change. A title edit alone may trigger a download. A comic archive is saved as a whole. Feed checks already follow edited entries when saving is on.
 - Automatic retries use increasing delays. Set them to **Off** in Sources to disable them. Android controls when background jobs run and can interrupt them. For time-sensitive captures, start a manual recording.
 
 ## Record and recover
@@ -60,6 +71,8 @@ After an interruption, use **Retry** before clearing history. Cove checks for a 
 
 ## Back up and restore
 
+For a self-contained backup, select **Full ZIP**. This format also opens existing Cove 2.0 backups.
+
 1. Select items in Library and tap the backup icon, or use **Settings → Backup and restore** for the full library.
 2. Choose an Android folder or an existing HTTPS WebDAV directory. WebDAV uses a new file name, a streamed PUT and a GET for verification. Use the final directory URL and an app password. Redirects are disabled. Allow for the extra read traffic.
 3. Enter a unique passphrase of at least 12 characters twice for AES-256 ZIP encryption. Store it separately. Without a passphrase the archive is readable by anyone with access. Encryption leaves entry counts, sizes and extensions visible.
@@ -69,7 +82,25 @@ After an interruption, use **Retry** before clearing history. Cove checks for a 
 
 Cove uses a [BagIt 1.0](https://www.rfc-editor.org/rfc/rfc8493) layout with SHA-256 payload and tag manifests. The ZIP includes numbered media files in `data/media/` and matching JSON in `data/metadata/`. The reader expects Cove’s layout. A backup is limited to 50,000 entries and 16 MiB of combined item metadata. Split very large collections into smaller selections.
 
-**Enable daily checks** schedules full snapshots when the catalog or included app data changes. **Daily integrity check** is a separate option in Library. Both run while charging on an unmetered network, subject to Android scheduling. Cove stores scheduled backup settings and passwords with Android Keystore protection. Previous snapshots remain in place. Check available storage and remove obsolete backups yourself after verifying a replacement.
+## Incremental backups and repair
+
+Use **Settings → Backup and restore → Incremental** for a growing collection. A dedicated folder per device makes it easier to keep all the files together.
+
+1. Choose an Android folder or enter an HTTPS WebDAV directory. If you want encryption, set a passphrase before the first snapshot. Keep using the same passphrase for that set.
+2. Tap **Create snapshot**. Cove writes a media ZIP for each unique checksum and a dated snapshot ZIP containing the catalog. Later snapshots compare against the last successful index recorded on this device. Editing tags or renaming a file does not require another upload of its media.
+3. To recover on another phone, select the same folder, enter the passphrase if used, then **Browse snapshots** or type a snapshot file name. The browser lists up to 60 recent indexes. Tap **Restore snapshot** to add copies. Each index describes a complete point in time, so earlier indexes are unnecessary for restoring a later one.
+4. Choose **Verify snapshot** for a full read and SHA-256 check of the referenced media. This downloads remote media for verification without adding it to your library. Routine updates check availability and size where supported and verify new writes. Same-size corruption requires a full read to detect.
+5. To recover damaged library entries, run **Library → Verify all**. Select a snapshot in **Backups**, then **Repair from snapshot**. Only changed or missing entries with a known matching SHA-256 and length can be repaired. Cove checks the replacement in **Downloads/Cove/Restored** and updates the library reference, preserving your tags and favorites. Existing originals stay where they are. For unavailable documents, reconnect the provider or restore access first.
+
+**Keep the entire backup folder together.** A snapshot ZIP refers to shared `cove-media-*.zip` files. Deleting one media ZIP can break many snapshots. Removing an item from Library leaves earlier snapshots intact. New or interrupted uploads can leave unreferenced files. Use **Start a new set** to re-upload the library after losing the previous index or changing the passphrase. Keep the old set until you have checked its replacement.
+
+For WebDAV, use a server that supports HTTPS GET, streamed PUT and HEAD. Folder browsing uses a depth-one PROPFIND request. If listing is unavailable, enter the exact snapshot name. Android folder providers need persistent access, stable file names and directory listings. Backups run in one direction. Cove never mirrors deletions back to your files.
+
+### Daily backups
+
+Choose the backup mode, destination and encryption settings. **Enable daily checks** saves the schedule, including credentials protected by Android Keystore. Use **Replace schedule with these settings** after changing the options. Daily jobs run while charging on an unmetered network, subject to Android scheduling. Full backups run on catalog or included app data changes. Incremental checks can also replace missing or truncated objects when the local source still matches. **Daily integrity check** in Library is a separate option.
+
+To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
 
 ## Using other tools
 
