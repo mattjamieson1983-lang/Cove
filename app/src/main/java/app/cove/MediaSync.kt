@@ -102,7 +102,7 @@ internal object MediaSync {
         BackupJobs.exclusive { transfer(app, settings, plan, active, status) }
 
     fun schedule(app: CoveApp, settings: BackupSettings?) {
-        val edit = app.backupPreferences.edit().remove("syncTime")
+        val edit = app.backupPreferences.edit().remove("syncTime").remove(DailyTask.SYNC.failed)
         if (settings == null) edit.remove("syncSchedule").remove("syncOutcome")
         else {
             checkSettings(settings)
@@ -110,24 +110,25 @@ internal object MediaSync {
                 .putString("syncOutcome", "Waiting for the first daily sync.")
         }
         check(edit.commit())
+        DailyTask.SYNC.clear(app)
         Maintenance.schedule(app)
     }
 
-    fun runScheduled(app: CoveApp, active: () -> Boolean) {
+    fun runScheduled(app: CoveApp, manual: Boolean = false, active: () -> Boolean) {
         val prefs = app.backupPreferences
         val schedule = prefs.getString("syncSchedule", null) ?: return
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong("syncTime", 0) in 0 until 86_400_000L) return
+        if (!manual && now - prefs.getLong("syncTime", 0) in 0 until 86_400_000L) return
         val running = { active() && prefs.getString("syncSchedule", null) == schedule }
         try {
             BackupJobs.exclusive {
                 val settings = ScheduleKey.load(schedule)
                 val plan = inspect(app, settings, running) {}
                 val result = transfer(app, settings, plan, running, {})
-                if (running()) prefs.edit().putLong("syncTime", now).putString("syncOutcome", result).apply()
+                if (running()) DailyTask.SYNC.success(app,result)
             }
         } catch (error: Exception) {
-            if (running()) prefs.edit().putString("syncOutcome", error.backupMessage()).apply()
+            if (running()) DailyTask.SYNC.failure(app,error)
         }
     }
 }

@@ -97,6 +97,15 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 val update: (String) -> Unit = { text -> status = text }
                 status = withContext(Dispatchers.IO) {
                     when (action) {
+                        "retryBackup", "retrySync" -> {
+                            val task = if (action == "retrySync") DailyTask.SYNC else DailyTask.BACKUP
+                            if (!prefs.contains(task.key)) throw BackupIssue("This schedule was turned off.")
+                            if (task == DailyTask.SYNC) MediaSync.runScheduled(app, true, active)
+                            else BackupJobs.run(app, true, active)
+                            if (prefs.contains(task.failed)) throw BackupIssue(
+                                prefs.getString(task.outcome, null) ?: "The retry failed.")
+                            prefs.getString(task.outcome, null).orEmpty()
+                        }
                         "previewSync", "previewDaily" -> {
                             val result = MediaSync.preview(app, settings, active, update)
                             withContext(Dispatchers.Main) {
@@ -199,6 +208,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             OutlinedButton({ confirm = "cancel" }, Modifier.fillMaxWidth()) { Text("Cancel") }
             return@Column
         }
+        if (selected.isEmpty() && (scheduled || syncScheduled)) {
+            ScheduleSummary(app) { confirm = if (it == DailyTask.SYNC) "retrySync" else "retryBackup" }
+        }
         SectionTitle(if (selected.isEmpty()) "Your library" else "Selected items")
         val size = remember(files) { Formatter.formatShortFileSize(app, files.sumOf { it.size }) }
         Text("${files.size} files · $size", color = colors.onSurfaceVariant)
@@ -251,7 +263,6 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             SectionTitle("Daily sync")
             Text("Sync new files while charging on an unmetered network. Your backup schedule stays separate.",
                 color = colors.onSurfaceVariant)
-            if (syncScheduled) Text(prefs.getString("syncOutcome", "").orEmpty())
             OutlinedButton({ launch("previewDaily") }, Modifier.fillMaxWidth(), enabled = canSync) {
                 Text(if (syncScheduled) "Change daily sync" else "Set up daily sync")
             }
@@ -283,7 +294,6 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             if (incremental) AppearanceSwitch("Repair from the last snapshot",
                 "Verify daily. Recover changed or missing files with matching checksums into Downloads/Cove/Restored. Keep originals.",
                 autoRepair) { autoRepair = it }
-            if (scheduled) Text(prefs.getString("outcome", "").orEmpty())
             OutlinedButton({ confirm = "schedule" }, Modifier.fillMaxWidth(), enabled = exportable && !fresh) {
                 Text(if (scheduled) "Replace schedule with these settings" else "Enable daily checks")
             }
@@ -344,6 +354,10 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         } }, confirmButton = { TextButton({ choosing = false }) { Text("Close") } })
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
+            "retryBackup" -> "Retry daily backup?" to
+                "Use the saved schedule now, including any automatic repairs. This can transfer files on your current network."
+            "retrySync" -> "Retry daily sync?" to
+                "Use the saved schedule now to send and receive new files on your current network. Removed files can return."
             "disableSync" -> "Turn off daily sync?" to "Your library and shared files will stay in place."
             "verifyZip" -> "Verify a full backup?" to
                 "Cove reads the entire ZIP and checks media and manifests without restoring files or settings. Cloud backups may use significant data."

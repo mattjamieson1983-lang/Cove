@@ -69,6 +69,7 @@ const val SITES = "https://gdl-org.github.io/docs/supportedsites.html"
 
 class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<String?>(null)
+    private val openBackups = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +77,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val share by incoming.collectAsStateWithLifecycle()
-            Cove(application as CoveApp, share, { incoming.value = null }) { isDark ->
+            val alert by openBackups.collectAsStateWithLifecycle()
+            Cove(application as CoveApp, share, alert, { incoming.value = null; openBackups.value = false }) { isDark ->
                 val style = if (isDark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
@@ -89,6 +91,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readShare(intent: Intent) {
+        openBackups.value = intent.action == ACTION_BACKUPS
+        if (openBackups.value) incoming.value = null
         if (intent.action == Intent.ACTION_SEND) {
             incoming.value = extractLink(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
                 ?: ""
@@ -145,7 +149,7 @@ private enum class Page { HOME, HISTORY, LIBRARY, SUBSCRIPTIONS, SETTINGS, SAVED
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) -> Unit) {
+fun Cove(app: CoveApp, shared: String?, openBackups: Boolean, consume: () -> Unit, setBars: (Boolean) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { app.getSharedPreferences("options", Context.MODE_PRIVATE) }
     var theme by remember {
@@ -226,8 +230,18 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    LaunchedEffect(shared) {
-        if (shared != null) {
+    LaunchedEffect(shared, openBackups) {
+        if (openBackups) {
+            if (page != Page.BACKUPS) {
+                selection = null
+                showOptions = false
+                showBatch = false
+                previewUrl = null
+                backupIds = longArrayOf()
+                page = Page.BACKUPS
+            }
+            consume()
+        } else if (shared != null) {
             page = Page.HOME
             selection = null
             showOptions = false

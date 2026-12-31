@@ -384,22 +384,23 @@ object BackupJobs {
     }
 
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {
-        val edit = app.backupPreferences.edit().remove("signature").remove("lastCheck")
+        val edit = app.backupPreferences.edit().remove("signature").remove("lastCheck").remove(DailyTask.BACKUP.failed)
         if (settings == null) edit.remove("schedule").remove("outcome")
         else {
             settings.checkExport()
             edit.putString("schedule", ScheduleKey.store(settings)).putString("outcome", "Waiting for the next check.")
         }
         check(edit.commit())
+        DailyTask.BACKUP.clear(app)
         Maintenance.schedule(app)
     }
 
     /** Called by Cove's periodic maintenance job. A failed backup is retried on a later check. */
-    fun run(app: CoveApp, active: () -> Boolean = { true }) {
+    fun run(app: CoveApp, manual: Boolean = false, active: () -> Boolean = { true }) {
         val prefs = app.backupPreferences
         val schedule = prefs.getString("schedule", null) ?: return
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong("lastCheck", 0) in 0 until 86_400_000L || busy.get()) return
+        if (!manual && (now - prefs.getLong("lastCheck", 0) in 0 until 86_400_000L || busy.get())) return
         try {
             exclusive {
                 val settings = ScheduleKey.load(schedule)
@@ -408,7 +409,7 @@ object BackupJobs {
                 var outcome = ""
                 if (settings.incremental && settings.repair) {
                     if (previous != null) {
-                        if (!app.preferences().getBoolean("autoVerify", false))
+                        if (manual || !app.preferences().getBoolean("autoVerify", false))
                             app.library.verify(app.library.entries.value, { !running() })
                         if (!running()) return@exclusive
                         if (app.library.entries.value.any { it.health == "Missing" || it.health == "Changed" })
@@ -417,7 +418,10 @@ object BackupJobs {
                 }
                 val entries = app.library.entries.value
                 val state = if (settings.includeState) backupState(app) else null
-                if (entries.isEmpty() && state == null && (!settings.incremental || previous == null)) return@exclusive
+                if (entries.isEmpty() && state == null && (!settings.incremental || previous == null)) {
+                    if (running()) DailyTask.BACKUP.success(app, "No files to back up.")
+                    return@exclusive
+                }
                 val digest = MessageDigest.getInstance("SHA-256")
                 entries.forEach { digest.update(it.json().toString().toByteArray()) }
                 state?.let { digest.update(it.toString().toByteArray()) }
@@ -426,21 +430,19 @@ object BackupJobs {
                 val available = !settings.incremental || (previous != null &&
                     (!unchanged || IncrementalBackup(settings.folder(app),settings.password,running,{}).available(previous)))
                 if (unchanged && available) {
-                    prefs.edit().putLong("lastCheck", now).apply {
-                        if (outcome.isNotEmpty()) putString("outcome", outcome)
-                    }.apply()
+                    if (running()) DailyTask.BACKUP.success(app, outcome.ifEmpty { "No library changes." })
                     return@exclusive
                 }
                 if (!running()) return@exclusive
                 val name = app.saveBackup(settings, entries, state, running) {}
-                if (running()) prefs.edit().putString("signature", signature).putLong("lastCheck", now)
-                    .putString("outcome", (outcome + " Saved $name").trim()).apply {
+                if (running()) DailyTask.BACKUP.success(app, (outcome + " Saved $name").trim(),
+                    prefs.edit().putString("signature", signature).apply {
                         if (settings.remote && !settings.incremental) putString("lastRemote", name)
-                    }.apply()
+                    })
             }
         } catch (error: Exception) {
             if (active() && prefs.getString("schedule", null) == schedule)
-                prefs.edit().putString("outcome", error.backupMessage()).apply()
+                DailyTask.BACKUP.failure(app,error)
         }
     }
 }
