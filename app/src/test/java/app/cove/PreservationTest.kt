@@ -38,6 +38,29 @@ class PreservationTest {
         assertEquals("https://example.org/photo", safeSource(url))
     }
 
+    @Test fun newArchiveLayoutIsNotSkippedAfterAnOrdinaryDownload() {
+        val store = app.downloads
+        val ordinary = store.add(url, Options())
+        store.saved(ordinary.id, listOf(SavedFile("content://test/1", "photo.jpg", "image/jpeg")), "photo")
+        assertTrue(store.skip(store.add(url, Options()).id, "photo"))
+        assertFalse(store.skip(store.add(url, Options(archiveMode = true)).id, "photo"))
+        assertFalse(store.skip(store.add(url, Options(folderPattern = "{creator}")).id, "photo"))
+    }
+
+    @Test fun interruptedLiveRecordingWaitsForManualRecoveryEvenOnUnmeteredNetworks() {
+        val id = Downloads(app).use { store ->
+            val t = store.add(url, Options(backend = Backend.STREAMLINK, recording = true, unmetered = true))
+            store.transition(t.id, Phase.RUNNING)
+            t.id
+        }
+        Downloads(app).use { store ->
+            assertNull(store.next(true))
+            assertEquals(Phase.FAILED, store.find(id)?.phase)
+            assertTrue(store.find(id)!!.reason.contains("recover"))
+            assertEquals(id, store.retry(setOf(id), manual = true).single().id)
+        }
+    }
+
     @Test fun archivePublishesMediaAndPortableSidecars() {
         val t = app.downloads.add(url, Options(archiveMode = true))
         app.downloads.transition(t.id, Phase.RUNNING)

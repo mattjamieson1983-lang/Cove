@@ -279,7 +279,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
                             download = { currentUrl()?.let(startDownload) })
                         Page.HISTORY -> History(rows, { page = Page.HOME }, { selection = it },
                             retryFailed = { DownloadService.retry(context) }, clearCancelled = { clearHistory(true) })
-                        Page.LIBRARY -> LibraryScreen(app, { page = Page.HOME }) {
+                        Page.LIBRARY -> LibraryScreen(app, { page = Page.HOME }, link) {
                             backupIds = it.toLongArray()
                             page = Page.BACKUPS
                         }
@@ -363,7 +363,7 @@ fun Cove(app: CoveApp, shared: String?, consume: () -> Unit, setBars: (Boolean) 
         }
         rows.firstOrNull { it.id == selection }?.let { item ->
             Details(item, app.downloads, { selection = null }) {
-                if (item.phase == Phase.COMPLETE) enqueue(listOf(item.url), item.options.copy(skipExisting = false))
+                if (item.phase == Phase.COMPLETE) enqueue(listOf(item.url), item.options.copy(skipExisting = false, scheduled = 0))
                 else DownloadService.retry(context, setOf(item.id))
                 selection = null
             }

@@ -50,7 +50,7 @@ fun History(rows: List<Transfer>, back: () -> Unit, select: (Long) -> Unit,
             Filter.FINISHED -> !it.phase.active
         }
     }.sortedWith(urgentFirst)
-    val failed = rows.count { it.phase == Phase.FAILED }
+    val failed = rows.count { it.phase == Phase.FAILED && !it.options.isWebSnapshot }
     val cancelled = rows.count { it.phase == Phase.CANCELLED }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Downloads", back)
@@ -154,7 +154,7 @@ fun TransferRow(item: Transfer, click: () -> Unit) {
             if (distance < -80.dp.toPx()) open()
             if (distance > 80.dp.toPx()) {
                 val entry = latest
-                if (entry.phase == Phase.CANCELLED || entry.phase == Phase.FAILED)
+                if (!entry.options.isWebSnapshot && entry.phase in listOf(Phase.CANCELLED, Phase.FAILED))
                     DownloadService.retry(context, setOf(entry.id))
                 else open()
             }
@@ -231,6 +231,8 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                         ActionButton(if (item.phase == Phase.STOPPING) "Stopping…" else "Cancel download",
                             Icons.Rounded.Close, { downloads.cancel(item.id) }, item.phase != Phase.STOPPING)
                     }
+                } else if (item.options.isWebSnapshot) {
+                    Text("To capture the page again, use Add to library.")
                 } else {
                     ActionButton(if (item.phase == Phase.COMPLETE) "Download again" else "Retry",
                         Icons.Rounded.Refresh, again)
@@ -240,7 +242,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                     SectionTitle("Saved files")
                 }
             }
-            items(files, key = { it.uri }) { file ->
+            itemsIndexed(files, key = { index, file -> "$index:${file.uri}" }) { _, file ->
                 Row(Modifier.fillMaxWidth().clickable { context.view(file.uri, file.type) }.padding(vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Thumbnail(file.uri, 42.dp)

@@ -42,7 +42,7 @@ private enum class LibraryFilter(val label: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun LibraryScreen(app: CoveApp, back: () -> Unit, backup: (Set<Long>) -> Unit) {
+internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", backup: (Set<Long>) -> Unit) {
     val rows by app.library.entries.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -52,6 +52,8 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, backup: (Set<Long>) -
     var detail by remember { mutableStateOf<Long?>(null) }
     var similar by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
     var limits by remember { mutableStateOf(false) }
     var verification by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableIntStateOf(0) }
@@ -99,7 +101,10 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, backup: (Set<Long>) -
             if (selected.isNotEmpty()) {
                 IconButton({ editing = true }) { Icon(Icons.Outlined.Edit, "Organize selection") }
                 IconButton({ selected = emptySet() }) { Icon(Icons.Rounded.Close, "Clear selection") }
-            } else IconButton({ limits = true }) { Icon(Icons.Outlined.Storage,"Storage and checks") }
+            } else {
+                IconButton({ importing = true }) { Icon(Icons.Rounded.Add,"Link files or capture page") }
+                IconButton({ limits = true }) { Icon(Icons.Outlined.Storage,"Storage and checks") }
+            }
             IconButton({ backup(selected) }) { Icon(Icons.Outlined.Backup, "Backup and restore") }
         }
         if (selected.isEmpty()) {
@@ -134,7 +139,8 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, backup: (Set<Long>) -
         } else Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton({ selected = visible.map { it.id }.toSet() }) { Text("Select all") }
             TextButton({ verify(active) }, enabled = verification == null) { Text("Verify") }
-            TextButton({ scope.launch(Dispatchers.IO) { app.library.edit(selected, favorite = true) } }) { Text("Favourite") }
+            TextButton({ val ids = selected; scope.launch(Dispatchers.IO) { app.library.edit(ids, favorite = true) } }) { Text("Favourite") }
+            TextButton({ removing = true }) { Text("Remove") }
         }
         if (visible.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -143,7 +149,8 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, backup: (Set<Long>) -
                     fontWeight = FontWeight.Medium, modifier = Modifier.padding(vertical = 12.dp))
                 if (rows.isEmpty()) {
                     TextButton({ backup(emptySet()) }) { Text("Restore a backup") }
-                    TextButton(back) { Text("Add media") }
+                    TextButton({ importing = true }) { Text("Link files or capture a page") }
+                    TextButton(back) { Text("Add a download") }
                 }
             }
         }
@@ -189,6 +196,15 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, backup: (Set<Long>) -
         selected = emptySet()
         editing = false
     }
+    if (importing) LibraryImport(app, seed) { importing = false }
+    if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("Remove from library?") },
+        text = { Text("Removes these entries from the catalog and future backups. The original files stay where they are.") },
+        confirmButton = { TextButton({
+            val ids = selected
+            scope.launch(Dispatchers.IO) { app.library.removeEntries(ids) }
+            selected = emptySet()
+            removing = false
+        }) { Text("Remove") } },dismissButton = { TextButton({ removing = false }) { Text("Keep") } })
     if (limits) LibrarySettings(app, rows) { limits = false }
 }
 
@@ -252,6 +268,9 @@ private fun MediaDetails(e: LibraryEntry, loader: ImageLoader, close: () -> Unit
                 if (meta.optLong("durationMs") > 0) add("${meta.optLong("durationMs") / 1000} s")
                 if (meta.optLong("bitrate") > 0) add("${meta.optLong("bitrate") / 1000} kbps")
                 if (meta.optString("codec").isNotBlank()) add(meta.optString("codec"))
+                if (meta.optString("camera").isNotBlank()) add(meta.optString("camera"))
+                if (meta.optString("taken").isNotBlank()) add(meta.optString("taken"))
+                if (meta.optString("engine").isNotBlank()) add(meta.optString("engine"))
             }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             Text(e.health + if (e.checked > 0) " · ${day(e.checked)}" else "",
                 color = if (e.damaged) colors.error else colors.primary)
@@ -264,7 +283,7 @@ private fun MediaDetails(e: LibraryEntry, loader: ImageLoader, close: () -> Unit
                 if (e.imageHash != null) TextButton(similar) { Text("Similar") }
                 TextButton({ context.view(e.uri,e.type) }) { Text("Open in…") }
             }
-            if (e.damaged && extractLink(e.source) != null && !JSONObject(e.settings).optBoolean("recording")) {
+            if (e.damaged && meta.optString("engine") != "Android WebView" && extractLink(e.source) != null && !JSONObject(e.settings).optBoolean("recording")) {
                 Text("Request a new copy from the original source. Existing files will be kept.")
                 ActionButton("Download again",Icons.Outlined.Download,{
                     DownloadService.enqueue(context, listOf(e.source), Options.read(e.settings)

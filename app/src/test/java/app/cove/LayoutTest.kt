@@ -72,8 +72,11 @@ class LayoutTest {
     @Test fun library() {
         val app = RuntimeEnvironment.getApplication() as CoveApp
         val task = app.downloads.add("https://gallery.example.org/landscape",Options())
-        app.downloads.saved(task.id,SavedFile("content://example/album", "Landscape.cbz","application/vnd.comicbook+zip"))
-        app.downloads.saved(task.id,SavedFile("content://example/music", "Soundscape.mka","audio/x-matroska"))
+        val files = listOf(SavedFile("content://example/album", "Landscape.cbz","application/vnd.comicbook+zip"),
+            SavedFile("content://example/music", "Soundscape.mka","audio/x-matroska"))
+        app.downloads.saved(task.id, files, "", files.mapIndexed { index, file ->
+            LibraryEntry.from(file, task).copy(size = listOf(42817351L, 8531304L)[index], health = "Verified")
+        })
         render(392,844,"library", content = {
             Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) { LibraryScreen(app, {}) {} }
         })

@@ -132,6 +132,7 @@ class TransferListener(
         "mka" -> "audio/x-matroska"
         "mkv" -> "video/x-matroska"
         "ts" -> "video/mp2t"
+        "mhtml", "mht" -> "multipart/related"
         "vtt" -> "text/vtt"
         "srt" -> "application/x-subrip"
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
@@ -147,7 +148,7 @@ class TransferListener(
             resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, displayName)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Cove/" + folders.joinToString("/") { "$it" }.let { if (it.isBlank()) "" else "$it/" })
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/Cove/" + folders.joinToString("/") + if (folders.isEmpty()) "" else "/")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             })
         })
@@ -226,7 +227,9 @@ class TransferRunner(private val app: CoveApp) {
                     when {
                         app.downloads.find(item.id)?.phase == Phase.STOPPING ->
                             app.downloads.transition(item.id, Phase.CANCELLED)
-                        unmetered && !item.options.isRecording -> app.downloads.transition(item.id, Phase.QUEUED)
+                        item.options.isRecording -> app.downloads.transition(item.id, Phase.FAILED,
+                            "Recording interrupted. Retry to recover saved media.")
+                        unmetered -> app.downloads.transition(item.id, Phase.QUEUED)
                         else -> app.downloads.transition(item.id, Phase.FAILED, "Interrupted. Retry to continue.")
                     }
                     throw e

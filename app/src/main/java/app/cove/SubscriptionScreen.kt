@@ -27,6 +27,7 @@ import java.util.Date
 internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) {
     val store = app.subscriptions
     val watches by store.watches.collectAsStateWithLifecycle()
+    val transfers by app.downloads.items.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Watch?>(null) }
     var retries by remember { mutableIntStateOf(app.retryCount()) }
@@ -40,6 +41,7 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
             ActionButton("Add source", Icons.Rounded.Add, { creating = true }, watches.size < 60)
         }
         items(watches, key = { it.id }) { w ->
+            val active = transfers.any { it.options.scheduled == w.id && it.phase.active }
             Column(Modifier.fillMaxWidth().clip(softCorners).background(colors.surfaceContainer).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -47,7 +49,7 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Switch(w.enabled, { value ->
                         store.change(w.copy(enabled = value, due = maxOf(w.due, System.currentTimeMillis()), attempt = 0))
-                    }, enabled = !app.downloads.items.value.any { it.options.scheduled == w.id && it.phase.active })
+                    }, enabled = !active)
                 }
                 Text(safeSource(w.url), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 Text(w.kind.title + " · " + if (w.hours == 0) "Once" else "Every ${w.hours} h",
@@ -65,7 +67,7 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
                 if (w.report.isNotEmpty()) Text(w.report, color = colors.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ store.change(w.copy(enabled = true, due = System.currentTimeMillis(), attempt = 0)) },
-                        enabled = !app.downloads.items.value.any { it.options.scheduled == w.id && it.phase.active }) {
+                        enabled = !active) {
                         Text(if (w.kind == SourceKind.LIVE) "Request recording" else "Check when ready")
                     }
                     Spacer(Modifier.weight(1f))

@@ -225,7 +225,7 @@ class Subscriptions(private val app: CoveApp) {
         catch (_: Exception) { failed = true; "Source unavailable. Check the link, feed hosts and connection." }
         currentCoroutineContext().ensureActive()
         val now = System.currentTimeMillis()
-        val retry = failed && w.attempt < app.retryCount()
+        val retry = failed && w.kind != SourceKind.LIVE && w.attempt < app.retryCount()
         val next = w.copy(report = report, checked = now, seen = seen,
             attempt = if (retry) w.attempt + 1 else 0, enabled = retry || w.hours != 0,
             due = now + if (retry) (60000L shl w.attempt) else w.hours * 3600000L)

@@ -55,6 +55,7 @@ data class Options(
     val pattern: String = "", val folderPattern: String = "", val scheduled: Int = 0
 ) {
     val isRecording get() = backend == Backend.STREAMLINK && recording
+    val isWebSnapshot get() = scheduled == -1
     val summary get() = (stream?.label ?: when {
         cbz -> "Comic archive"
         backend == Backend.VIDEO || backend == Backend.STREAMLINK -> quality.title
@@ -133,8 +134,13 @@ data class Transfer(
         if (options.backend == Backend.CYBERDROP) collectionPath.matchEntire(source.rawPath.orEmpty())?.groupValues?.get(1)
         else null) else emptyList()
     val directory = "Download/Cove/" + folders.joinToString("/").takeIf(String::isNotEmpty)?.plus("/").orEmpty()
-    val archiveScope = options.destination.ifBlank { directory } +
-        if (options.destination.isNotBlank() && folders.isNotEmpty()) "/" + folders.joinToString("/") else ""
+    val archiveScope = buildString {
+        append(options.destination.ifBlank { directory })
+        if (options.destination.isNotBlank() && folders.isNotEmpty()) append("/" + folders.joinToString("/"))
+        if (options.archiveMode) append("#archive")
+        if (options.folderPattern.isNotBlank() || options.pattern.isNotBlank())
+            append(JSONArray(listOf(options.folderPattern, options.pattern)))
+    }
     val fileCount get() = if (count == 1) "1 file" else "$count files"
     val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null
     val status get() = if (phase == Phase.RUNNING && options.isRecording) "Recording" else phase.title
@@ -235,12 +241,12 @@ class Downloads(context: Context) : AutoCloseable {
     val bookmarks = savedLinks.asStateFlow()
 
     init {
+        db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Recording interrupted. Retry to recover saved media.'
+            WHERE phase='FINISHING' OR (phase='RUNNING' AND settings LIKE '%"recording":true%')""")
         db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Interrupted. Retry to continue.'
             WHERE unmetered=0 AND phase IN ('RUNNING','QUEUED')""")
         db.execSQL("UPDATE transfers SET phase='QUEUED' WHERE unmetered=1 AND phase='RUNNING'")
         db.execSQL("UPDATE transfers SET phase='CANCELLED' WHERE phase='STOPPING'")
-        db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Recording interrupted. Retry to recover saved media.'
-            WHERE phase='FINISHING'""")
         rows.value = db.rawQuery("""SELECT t.id, url, created, media, maximum, bySite, phase, reason,
             (SELECT count(*) FROM files WHERE task=t.id),
             (SELECT uri FROM files WHERE task=t.id ORDER BY id LIMIT 1), backend, settings, skipped
@@ -323,6 +329,7 @@ class Downloads(context: Context) : AutoCloseable {
 
     @Synchronized fun retry(ids: Set<Long>?, manual: Boolean = false): List<Transfer> {
         val pending = rows.value.filter {
+            if (it.options.isWebSnapshot) return@filter false
             if (ids == null) it.phase == Phase.FAILED
             else it.id in ids && (it.phase == Phase.FAILED || it.phase == Phase.CANCELLED)
         }
@@ -415,7 +422,7 @@ class Downloads(context: Context) : AutoCloseable {
                 }, SQLiteDatabase.CONFLICT_IGNORE)
             }
         }
-        library.refresh()
+        library.refresh(onlyNew = true)
         replace(item.copy(count = item.count + files.size, cover = item.cover.ifEmpty { files.first().uri },
             bytes = 0, total = 0))
     }

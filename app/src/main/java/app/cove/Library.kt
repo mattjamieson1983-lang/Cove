@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -67,6 +68,14 @@ private fun differenceHash(image: Bitmap): Long {
 internal fun analyze(file: File, type: String, meta: JSONObject) {
     runCatching {
         if (type.startsWith("image/")) {
+            runCatching {
+                val exif = ExifInterface(file)
+                val camera = listOfNotNull(exif.getAttribute(ExifInterface.TAG_MAKE),
+                    exif.getAttribute(ExifInterface.TAG_MODEL)).distinct().joinToString(" ")
+                meta.put("camera", camera.take(100))
+                meta.put("taken", exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.take(50))
+                meta.put("orientation", exif.getAttributeInt(ExifInterface.TAG_ORIENTATION,0))
+            }
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, opts)
             if (opts.outWidth <= 0 || opts.outHeight <= 0) return
@@ -82,7 +91,7 @@ internal fun analyze(file: File, type: String, meta: JSONObject) {
             val reader = MediaMetadataRetriever()
             try {
                 reader.setDataSource(file.absolutePath)
-                with(MediaMetadataRetriever::class.java) {
+                run {
                     fun field(key: Int) = reader.extractMetadata(key)?.toLongOrNull() ?: 0L
                     meta.put("durationMs", field(MediaMetadataRetriever.METADATA_KEY_DURATION))
                         .put("width", field(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH))
@@ -136,15 +145,18 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
         })
     }
 
-    @Synchronized internal fun refresh() {
-        rows.value = db.rawQuery("""SELECT id,uri,name,type,size,sha,source,created,settings,metadata,health,checked
-            FROM library ORDER BY id DESC""", null).use { c ->
+    @Synchronized internal fun refresh(onlyNew: Boolean = false) {
+        val previous = if (onlyNew) rows.value else emptyList()
+        val latest = previous.firstOrNull()?.id ?: 0L
+        val incoming = db.rawQuery("""SELECT id,uri,name,type,size,sha,source,created,settings,metadata,health,checked
+            FROM library WHERE id > ? ORDER BY id DESC""", arrayOf(latest.toString())).use { c ->
             buildList {
                 while (c.moveToNext()) add(LibraryEntry(c.getLong(0), c.getString(1), c.getString(2),
                     c.getString(3), c.getLong(4), c.getString(5), c.getString(6), c.getLong(7),
                     c.getString(8), c.getString(9), c.getString(10), c.getLong(11)))
             }
         }
+        rows.value = incoming + previous
     }
 
     private fun transaction(block: () -> Unit) {
@@ -153,14 +165,22 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
         refresh()
     }
 
+    internal fun importLinked(items: List<LibraryEntry>) = transaction {
+        items.forEach { insert(it) }
+    }
+
+    fun removeEntries(ids: Set<Long>) = transaction {
+        for (id in ids) db.delete("library","id=?",arrayOf(id.toString()))
+    }
+
     internal fun restoreBatch(items: List<RestoredMedia>) = transaction {
         for (item in items) {
             val incoming = item.metadata
             val meta = JSONObject()
-            for (key in listOf("title","creator","description","tags","collection","imageHash","engine","published","codec"))
+            for (key in listOf("title","creator","description","tags","collection","imageHash","engine","published","codec","camera","taken"))
                 meta.put(key, incoming.optString(key).take(if (key == "description") 12000 else 500))
             meta.put("favorite", incoming.optBoolean("favorite"))
-            for (key in listOf("width","height","durationMs","bitrate"))
+            for (key in listOf("width","height","durationMs","bitrate","orientation"))
                 meta.put(key, incoming.optLong(key).coerceAtLeast(0))
             val now = System.currentTimeMillis()
             require(Uri.parse(item.file.uri).scheme == "content" && item.sha256.matches(Regex("[0-9a-f]{64}")))
@@ -209,7 +229,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
 
     fun duplicate(sha: String, destination: String, cancelled: () -> Boolean): LibraryEntry? =
         entries.value.firstOrNull { e ->
-            e.sha256 == sha && !e.damaged && JSONObject(e.settings).optString("destination") == destination &&
+            e.sha256 == sha && e.source.isNotEmpty() && !e.damaged && JSONObject(e.settings).optString("destination") == destination &&
                 runCatching {
                     context.contentResolver.openInputStream(Uri.parse(e.uri))?.use { fingerprint(it, cancelled).first } == sha
                 }.getOrDefault(false)
@@ -217,4 +237,3 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
 }
 
 internal fun List<LibraryEntry>.storageBytes() = distinctBy { it.uri }.sumOf { it.size }
-
