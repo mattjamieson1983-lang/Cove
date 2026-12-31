@@ -96,6 +96,10 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             choosing = snapshots.isNotEmpty()
                             if (choosing) "" else "No Cove snapshots found in this folder."
                         }
+                        "verify" -> {
+                            val count = BackupJobs.verify(app, settings, snapshot.trim(), active, update)
+                            "Snapshot verified · $count unique media files"
+                        }
                         "repair" -> BackupJobs.repair(app, settings, snapshot.trim(), active, update)
                         "restore" -> BackupJobs.restore(app, settings, document,
                             if (incremental) snapshot.trim() else remoteName.trim(), active, update)
@@ -232,6 +236,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 OutlinedButton({ launch("list") }, Modifier.fillMaxWidth(), enabled = ready) { Text("Browse snapshots") }
                 OutlinedTextField(snapshot, { snapshot = it.take(120) }, Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Snapshot file name") })
+                OutlinedButton({ confirm = "verify" }, Modifier.fillMaxWidth(),
+                    enabled = ready && snapshotName.matches(snapshot.trim())) { Text("Verify snapshot") }
                 OutlinedButton({ confirm = "repair" }, Modifier.fillMaxWidth(),
                     enabled = ready && snapshotName.matches(snapshot.trim()) && entries.any { it.damaged }) {
                     Text("Repair from snapshot")
@@ -253,11 +259,15 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         } }, confirmButton = { TextButton({ choosing = false }) { Text("Close") } })
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
+            "verify" -> "Verify the entire snapshot?" to
+                "This reads all the backed-up media and checks the hashes. For remote backups it may use significant bandwidth."
             "repair" -> "Repair changed and missing files?" to
                 "Cove will link affected library entries to verified copies in Downloads/Cove/Restored. Existing files stay in place."
-            "schedule" -> "Enable automatic backups?" to
-                ("Cove will store these settings and any passwords using Android Keystore. " +
-                    if (protected) "Scheduled archives will be encrypted." else "Scheduled ZIPs will be unencrypted.")
+            "schedule" -> "Enable automatic backups?" to buildString {
+                append("Cove will store these settings and any passwords using Android Keystore. ")
+                append(if (protected) "Scheduled archives will be encrypted." else "Scheduled ZIPs will be unencrypted.")
+                if (settings.repair) append(" Daily checks will link changed and missing files to verified replacement copies.")
+            }
             "restore" -> "Restore this backup?" to
                 ("Restoring adds new files, including copies of files already on this device. " +
                     if (includeState) "Included app data can change your settings." else "App settings will stay unchanged.")

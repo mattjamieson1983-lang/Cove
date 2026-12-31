@@ -100,12 +100,38 @@ internal class IncrementalBackup(
         return SnapshotResult(name, uploads, items.size - uploads)
     }
 
+    /** Daily checks use directory sizes. Manual verification reads each referenced object once. */
+    fun available(name: String): Boolean {
+        if (folder.size(name) == null) return false
+        return index(name).first.distinctBy { it.blob }.all { row ->
+            checkActive()
+            val size = folder.size(row.blob.name)
+            size == row.blob.bytes || size == -1L
+        }
+    }
+
+    fun verify(name: String): Int {
+        val sink = object : OutputStream() {
+            override fun write(b: Int) = Unit
+            override fun write(b: ByteArray, off: Int, len: Int) = Unit
+        }
+        val items = index(name).first
+        val distinct = items.distinctBy { Triple(it.blob, it.size, it.sha) }
+        readObjects(distinct) { _, _, _ -> sink }
+        return distinct.size
+    }
+
     /** Restore reads and authenticates the index before resolving any object in its own folder.
      * Filtered recovery fetches only requested hashes. The caller stages every file until success. */
     fun restore(name: String, wanted: Set<String>?,
         create: (JSONObject, Long, String) -> OutputStream): JSONObject? {
         val (items, state) = index(name)
         val needed = if (wanted == null) items else items.filter { it.sha in wanted }.distinctBy { it.sha }
+        readObjects(needed, create)
+        return state
+    }
+
+    private fun readObjects(needed: List<SnapshotFile>, create: (JSONObject, Long, String) -> OutputStream) {
         needed.forEachIndexed { i, item ->
             checkActive()
             status("Reading object ${i+1} of ${needed.size}")
@@ -119,6 +145,5 @@ internal class IncrementalBackup(
                 require(found && unexpected == null)
             }
         }
-        return state
     }
 }

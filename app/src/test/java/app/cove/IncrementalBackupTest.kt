@@ -81,6 +81,19 @@ class IncrementalBackupTest {
         assertEquals(1,vault.save(files,null,second.name).uploaded)
     }
 
+    @Test fun fullVerificationDetectsEqualLengthSubstitutionAndNeverPublishesCopies() {
+        val items = listOf(item("a.jpg","one"),item("b.png","two"),item("c.jpg","one"))
+        val snapshot = vault.save(items,null,null)
+        assertEquals(2,vault.verify(snapshot.name))
+        val name = folder.objects().first()
+        val data = folder.storage.getValue(name)
+        data[data.size/3] = (data[data.size/3].toInt() xor 1).toByte()
+        assertTrue(vault.available(snapshot.name))
+        assertThrows(Exception::class.java) { vault.verify(snapshot.name) }
+        folder.storage.remove(name)
+        assertFalse(vault.available(snapshot.name))
+    }
+
     @Test fun failedReadbackAndCancellationKeepOldSnapshot() {
         val first = vault.save(listOf(item("a.jpg","one")),null,null)
         folder.corruptWrites = true
@@ -93,6 +106,14 @@ class IncrementalBackupTest {
         val out = ByteArrayOutputStream()
         vault.restore(first.name,null) { _,_,_ -> out }
         assertEquals("one",out.toString())
+    }
+
+    @Test fun emptySnapshotDoesNotDeleteAnEarlierVersion() {
+        val first = vault.save(listOf(item("lake.jpg","image")),null,null)
+        val empty = vault.save(emptyList(),null,first.name)
+        assertEquals(0,vault.verify(empty.name))
+        assertEquals(1,vault.verify(first.name))
+        assertEquals(1,folder.objects().size)
     }
 
     @Test fun webDavListingIgnoresForeignPathsAndRejectsDoctype() {

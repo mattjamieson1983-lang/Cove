@@ -123,7 +123,7 @@ private fun CoveApp.saveBackup(
     val items = entries.map { entry ->
         BackupItem(entry.json(), entry.size, entry.sha256) { openBackup(Uri.parse(entry.uri)) }
     }
-    if (items.isEmpty() && state == null) throw BackupIssue("There are no library files to back up.")
+    if (items.isEmpty() && state == null && !settings.incremental) throw BackupIssue("There are no library files to back up.")
     if (items.any { it.sha256.isEmpty() }) throw BackupIssue("Verify the library before backing up older files.")
     if (settings.incremental) {
         val key = settings.snapshotKey()
@@ -325,6 +325,11 @@ object BackupJobs {
         app.restoreBackup(null, settings, active, status, snapshot, repair = true)
     }
 
+    internal fun verify(app: CoveApp, settings: BackupSettings, snapshot: String,
+        active: () -> Boolean, status: (String) -> Unit) = exclusive {
+        IncrementalBackup(settings.folder(app), settings.password, active, status).verify(snapshot)
+    }
+
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {
         val edit = app.backupPreferences.edit().remove("signature").remove("lastCheck")
         if (settings == null) edit.remove("schedule").remove("outcome")
@@ -345,10 +350,10 @@ object BackupJobs {
         try {
             exclusive {
                 val settings = ScheduleKey.load(schedule)
+                val previous = if (settings.incremental) prefs.getString(settings.snapshotKey(), null) else null
                 val running = { active() && prefs.getString("schedule", null) == schedule }
                 var outcome = ""
                 if (settings.incremental && settings.repair) {
-                    val previous = prefs.getString(settings.snapshotKey(), null)
                     if (previous != null) {
                         if (!app.preferences().getBoolean("autoVerify", false))
                             app.library.verify(app.library.entries.value, { !running() })
@@ -359,12 +364,15 @@ object BackupJobs {
                 }
                 val entries = app.library.entries.value
                 val state = if (settings.includeState) backupState(app) else null
-                if (entries.isEmpty() && state == null) return@exclusive
+                if (entries.isEmpty() && state == null && (!settings.incremental || previous == null)) return@exclusive
                 val digest = MessageDigest.getInstance("SHA-256")
                 entries.forEach { digest.update(it.json().toString().toByteArray()) }
                 state?.let { digest.update(it.toString().toByteArray()) }
                 val signature = digest.hexDigest()
-                if (signature == prefs.getString("signature", null)) {
+                val unchanged = signature == prefs.getString("signature", null)
+                val available = !settings.incremental || (previous != null &&
+                    (!unchanged || IncrementalBackup(settings.folder(app),settings.password,running,{}).available(previous)))
+                if (unchanged && available) {
                     prefs.edit().putLong("lastCheck", now).apply {
                         if (outcome.isNotEmpty()) putString("outcome", outcome)
                     }.apply()
