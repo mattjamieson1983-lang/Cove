@@ -51,6 +51,28 @@ Open **Library** to search by words in a name, title, creator, host, date, colle
 
 Use **Library → +** to link files through Android’s document picker. Linked files stay where they are, and Cove needs continued read access. You can also enter an HTTPS address to save a static MHTML snapshot through Android WebView. JavaScript, local files and content access are disabled. Dynamic pages, sign-in flows and embedded media may be incomplete.
 
+## Find moved files
+
+When you rename a folder, switch SD cards or reconnect a storage account, **Library → + → Scan a folder** can find the original bytes. After verification flags an entry as missing or unavailable, **Library health → Find moved files** opens the same scan.
+
+1. Choose whether to include subfolders, then tap **Choose folder**. Prefer the smallest folder that contains your collection. Cove verifies the library, then reads supported files in the selected folder. A cloud provider may download each file. Large scans can take time and use data.
+2. Review the number of matches, new files, duplicates and unreadable files. Matching requires the original SHA-256 value and byte count. A name alone cannot reconnect a file. Changed entries keep their current link so you can investigate. Entries without a recorded checksum cannot be matched.
+3. Check **Link new files** before applying. Turn it off to reconnect only missing files. If there are only new files, it starts enabled. Review the choice carefully if you have scheduled backups or sync.
+4. Tap **Apply changes**. Cove reads the chosen files again and saves read access to the folder. Reconnected entries keep their names, sources, tags, favourites and collections. Multiple entries with identical contents can share one file. The scan never moves or deletes media. If the library or files changed during review, scan again.
+
+## Export a file report
+
+Run **Verify all**, then open **Library health → Export file report**. Select CSV for a spreadsheet or JSON for scripts. **Only flagged files** limits the export to changed, missing and unavailable entries. The default report covers the whole library, regardless of search filters.
+
+Each row includes the local entry ID, name, media type, recorded byte count and SHA-256, latest check result, and UTC dates for addition and verification when known. A changed entry shows the original checksum. **Include more details** adds the creator, collection, tags and source host. Cove omits the source URL and storage URI fields. Names and tags can still contain sensitive information. Reports are unencrypted and contain no media.
+
+JSON uses a top-level `schema` version and an `items` array. Choose JSON when you need exact text. CSV replaces control characters with spaces and prefixes formula-like cells with an apostrophe to prevent spreadsheet evaluation.
+
+<p>
+  <img src="screenshots/folder-review.png" width="34%" alt="Reviewing two new files and a skipped duplicate">
+  <img src="screenshots/file-report.png" width="34%" alt="Choosing CSV or JSON and deciding which details to include">
+</p>
+
 ## Follow a source
 
 Choose **Sources → Add source** and paste a gallery, playlist, RSS/Atom feed or stream URL. Pick a one-time delay or repeat interval. You can require charging, an unmetered network or an overnight start between midnight and 6 am local time.
@@ -78,7 +100,8 @@ For a self-contained backup, select **Full ZIP**. This format also opens existin
 3. Enter a unique passphrase of at least 12 characters twice for AES-256 ZIP encryption. Store it separately. Without a passphrase the archive is readable by anyone with access. Encryption leaves entry counts, sizes and extensions visible.
 4. For an encrypted full backup, **Include app data** adds appearance, download defaults, retry and library limits, saved links, history and subscriptions. This can include full URLs with private parameters. Provider credentials, folder grants, site rules, partial files and installed engine updates are excluded.
 5. Tap **Create backup** and keep the screen open through verification. Cove checks source bytes and reads the saved ZIP back. Keep the previous known-good backup if verification fails.
-6. To restore a trusted Cove ZIP, provide its passphrase if needed, then choose the file or enter its WebDAV file name. Cove verifies the manifests and adds copies in **Downloads/Cove/Restored**. Restoring can duplicate existing files. Imported subscriptions start paused. Review settings and grant access to folders again.
+6. To check an existing full backup, enter its passphrase if encrypted. Select **Choose ZIP to verify** or enter the WebDAV file name and select **Verify WebDAV ZIP**. Cove streams the whole archive, checks media against their recorded hashes and validates the manifests. It reports the file count, media size and presence of app data. This check writes no media and applies no settings. Keep a second copy and test an actual restore periodically.
+7. To restore a trusted Cove ZIP, provide its passphrase if needed, then choose the file or enter its WebDAV file name. Cove verifies the manifests and adds copies in **Downloads/Cove/Restored**. Restoring can duplicate existing files. Imported subscriptions start paused. Review settings and grant access to folders again.
 
 Cove uses a [BagIt 1.0](https://www.rfc-editor.org/rfc/rfc8493) layout with SHA-256 payload and tag manifests. The ZIP includes numbered media files in `data/media/` and matching JSON in `data/metadata/`. The reader expects Cove’s layout. A backup is limited to 50,000 entries and 16 MiB of combined item metadata. Split very large collections into smaller selections.
 
