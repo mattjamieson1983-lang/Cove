@@ -8,7 +8,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 
 **Android 10+ · ARM64 and x86-64**
 
-[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.3.0/Cove-2.3.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.3.0/Cove-2.3.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.4.0/Cove-2.4.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.4.0/Cove-2.4.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
@@ -25,8 +25,9 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 5. **Recover files.** Search an incremental snapshot with **Choose files to restore** and check the total size before saving copies. Use **Repair from snapshot** to recover exact matches for missing or changed files. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
 6. **Sync between devices.** In **Backup and restore → Sync**, use the same dedicated folder and passphrase on each device. Review what will move in each direction, then sync once or turn on daily sync. Files with different contents are kept separately.
 7. **Find moved files.** Choose **Library → + → Scan a folder** to reconnect missing entries by their original size and SHA-256 value. Review new files before linking them. Export a CSV or JSON file report from **Library health**.
+8. **Investigate changes.** Open a file’s history to see previous checks, repairs and recorded differences. Choose **Library health → Verify archive folder** to include sidecars in an archive check. Turn on optional **Failure alerts** in **Backup and restore** to catch scheduled backup or sync failures.
 
-[Preservation guide](docs/preservation.md) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.3.0)
+[Preservation guide](docs/preservation.md) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.4.0)
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="31%" alt="Library health showing verification, storage, weekly additions and top sources">

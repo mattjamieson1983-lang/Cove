@@ -24,7 +24,7 @@ Lake-at-dawn-36ac718d4a/
 - **Best video** asks for the best available source streams. When possible, Cove copies the original tracks and FFmpeg merges them without re-encoding. A site may only offer a processed copy.
 - For yt-dlp, Archive mode requests a thumbnail and available subtitles. Enter specific subtitle language codes to narrow the selection. With no selection, the request includes available subtitle languages and excludes live chat.
 - Metadata depends on the source and file. It can include a creator, title, description, date, dimensions, duration, codec, camera and original capture time. The source link in exported metadata omits its query and fragment. Paths, descriptions, files and web pages can still reveal private information.
-- To check an archive on Linux, open its folder and run `sha256sum -c SHA256SUMS`. Cove’s library checks the cataloged media. Keep the entire archive folder if you want the original sidecar files as well. Library backups export their own metadata and manifests.
+- On Android, use [Verify archive folder](#verify-an-archive-folder). On Linux, open its folder and run `sha256sum -c SHA256SUMS`. Cove’s library checks the cataloged media. Keep the entire archive folder if you want the original sidecar files as well. Library backups export their own metadata and manifests.
 
 **File name template** and **Subfolder template** accept `{name}`, `{creator}`, `{title}`, `{site}`, `{date}` and `{id}`. For example, use `{creator}/{date}` for the folders and `{title} - {id}` for the file name. Cove retains the extension. The date and ID belong to the transfer. Folder templates support up to four levels. With a link on Home, enable **Use only for** to remember options for that host.
 
@@ -50,6 +50,28 @@ Open **Library** to search by words in a name, title, creator, host, date, colle
 - Clearing download history removes associated partial files. **Remove** in Library forgets the selected entries and excludes them from future backups. Neither action deletes finished originals.
 
 Use **Library → +** to link files through Android’s document picker. Linked files stay where they are, and Cove needs continued read access. You can also enter an HTTPS address to save a static MHTML snapshot through Android WebView. JavaScript, local files and content access are disabled. Dynamic pages, sign-in flows and embedded media may be incomplete.
+
+## Read a file’s history
+
+Tap a library entry and choose **File history**. The most recent result appears first. If a file has changed, compare its recorded and observed sizes and SHA-256 values. Changes can have the same size as the original. **Verify** reads the file again while keeping the original baseline.
+
+- **First checksum recorded** establishes a baseline when an older entry had none. **Verified** means the bytes matched the recorded checksum and size at the time of the check.
+- **Missing** means the provider could not find the file. **Unavailable** can mean a permission, connection or storage problem. Reconnect the provider or use [Find moved files](#find-moved-files).
+- **Reconnected in folder** and **Repaired from snapshot** record successful changes to the link for that entry. The previous file is left alone.
+- Cove stores up to 20 recent results per entry on this device. Repeated identical results share a row with a count and dates. After upgrading, only the latest previously dated check can be carried over. Removing a library entry clears its history. Backups, sync and file reports omit this timeline.
+
+## Verify an archive folder
+
+Choose **Library health → Verify archive folder** and select one Archive mode folder, at the level containing `SHA256SUMS`. This is a read-only check. It uses the files listed by the Android storage provider and keeps no new folder permission. A cloud provider may need to transfer the full contents.
+
+Cove compares the listed SHA-256 values for media, descriptions, source details, thumbnails and subtitles. **Missing** files were absent from the listing. **Unreadable** files were listed but could not be read. **Changed** files had different contents. **Unlisted** files are extra and remain unchecked. Keep an independent copy of the manifest. A modified file and a modified manifest can agree.
+
+This tool accepts plain UTF-8 lists with relative names in the format Cove writes, up to 4 MiB or 50,000 listed files. For a backup ZIP or an incremental snapshot, use [Backup and restore](#back-up-and-restore).
+
+<p>
+  <img src="screenshots/file-history.png" width="34%" alt="First checksum recorded for a file imported from an older version of Cove">
+  <img src="screenshots/archive-check.png" width="34%" alt="Android archive check distinguishing a changed description, missing source and unlisted file">
+</p>
 
 ## Find moved files
 
@@ -127,6 +149,14 @@ For WebDAV, use a server that supports HTTPS GET, streamed PUT and HEAD. Folder 
 Choose the backup mode, destination and encryption settings. **Enable daily checks** saves the schedule, including credentials protected by Android Keystore. Use **Replace schedule with these settings** after changing the options. Daily jobs run while charging on an unmetered network, subject to Android scheduling. Full backups run on catalog or included app data changes. Incremental checks can also replace missing or truncated objects when the local source still matches. **Daily integrity check** in Library is a separate option.
 
 To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
+
+## Check scheduled jobs
+
+**Settings → Backup and restore** shows the last successful check and latest result for each enabled backup or sync schedule. A successful check can mean there was nothing new to send. Periodically verify a backup or test restoring a sample to make sure the copy is still usable.
+
+Enable **Failure alerts** to receive one notification per problem until the next success. Android must allow notifications. The alert omits paths, file names, server addresses and error details. Open it to see which task failed. You can leave the alert off and review the same status inside Cove.
+
+After correcting the problem, tap **Retry daily backup** or **Retry daily sync** and confirm. A retry uses the saved schedule and current network, including mobile data. It can perform configured repairs or exchange new files. Editing the fields on screen only takes effect after you save a replacement schedule.
 
 ## Two-way media sync
 
