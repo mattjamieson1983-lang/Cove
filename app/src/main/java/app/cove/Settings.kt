@@ -10,7 +10,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -23,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
@@ -248,20 +252,44 @@ fun EnginePanel(name: String, state: EngineState, action: (String) -> Unit) {
 
 @Composable
 fun <T> Choices(items: List<T>, current: T, title: (T) -> String, select: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        items.forEach { item ->
-            val selected = current == item
-            Surface(selected = selected, onClick = { select(item) }, modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
-                color = if (selected) colors.primaryContainer else Color.Transparent,
-                contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
-                Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(title(item), fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 14.sp)
+    if (items.isEmpty()) return
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    // Reserve the width of the bold label so a selection never moves the other choices.
+    val widest = items.maxOf { measurer.measure(title(it), style, softWrap = false).size.width }
+    val gap = 8.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val cell = with(androidx.compose.ui.platform.LocalDensity.current) { widest.toDp() } + 20.dp
+        val columns = (items.size downTo 2).firstOrNull { count ->
+            items.size % count == 0 && cell * count + gap * (count - 1) <= maxWidth
+        } ?: 1
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            items.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    group.forEach { item ->
+                        val selected = current == item
+                        Surface(selected = selected, onClick = { select(item) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+                            color = if (selected) colors.primaryContainer else Color.Transparent,
+                            contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface) {
+                            Box(Modifier.padding(horizontal = 9.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                Text(title(item), style = style, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun QualityChoices(streamlink: Boolean, quality: Quality, select: (Quality) -> Unit) {
+    Text(if (streamlink) "Stream quality" else "yt-dlp quality", fontWeight = FontWeight.Medium)
+    Spacer(Modifier.height(8.dp))
+    Choices(Quality.entries, quality, { it.title }, select)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -350,9 +378,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
             }
             if (useYtDlp || useStreamlink) {
                 Spacer(Modifier.height(22.dp))
-                Text(if (useStreamlink) "Stream quality" else "yt-dlp quality", fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(8.dp))
-                Choices(Quality.entries, quality, { it.title }) { quality = it }
+                QualityChoices(useStreamlink, quality) { quality = it }
             }
             if (useYtDlp) {
                 Spacer(Modifier.height(12.dp))

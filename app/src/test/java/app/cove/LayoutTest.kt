@@ -7,6 +7,15 @@ import android.os.Looper
 import android.view.View
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +28,7 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import java.io.File
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -82,10 +92,29 @@ class LayoutTest {
         })
     }
 
+    @Test fun dashboard() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val today = java.time.LocalDate.now()
+        val rows = List(23) { n ->
+            val image = n % 3 != 0
+            val day = today.minusDays(listOf(0,2,1,0,3,0,5,6,5,4,3,5,3,3,1,5,3,5,2,0,0,1,3)[n].toLong())
+            LibraryEntry(n.toLong(), "content://example/$n", "View $n", if (image) "image/jpeg" else "video/mp4",
+                if (image) 4310000L else 18710000L, "hash$n", "https://gallery.example.org",
+                day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), "{}", "{}",
+                if (n < 18) "Verified" else if (n < 21) "Saved" else "Missing")
+        }
+        render(392,844,"dashboard", content = {
+            Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                LibraryDashboard(app, rows, {}, {}, {}, {}, {}, {})
+            }
+        })
+    }
+
     @Test fun subscriptions() {
         val app = RuntimeEnvironment.getApplication() as CoveApp
         app.subscriptions.add(Watch(0,"https://example.org/galleries/parks",SourceKind.PAGE,
-            Options(unmetered = true),24,true,false,true,0,false,"2 new · 0 changed · 8 saved"))
+            Options(unmetered = true),24,true,false,true,0,false,"2 new · 1 changed · 3 saved",
+            history = listOf("2 new · 1 changed","1 new")))
         render(392,844,"subscriptions", content = {
             Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) { SubscriptionsScreen(app, "", Options()) }
         })
@@ -96,6 +125,38 @@ class LayoutTest {
         render(392,844,"backup", content = {
             Box(Modifier.fillMaxSize().padding(horizontal = 20.dp)) { Backups(app, {}) }
         })
+    }
+
+    @Test fun phoneQualityChoices() = renderQuality(360,1.1f,2,"quality")
+
+    @Test @Config(qualifiers = "w320dp-h820dp-xxhdpi")
+    fun largeTextQualityChoices() = renderQuality(320,1.7f,4,"quality-large")
+
+    @Test @Config(qualifiers = "w600dp-h640dp-xxhdpi")
+    fun wideQualityChoices() = renderQuality(600,1f,1,"quality-wide")
+
+    private fun renderQuality(width: Int, scale: Float, expectedRows: Int, name: String) {
+        var height = 0f
+        render(width,if (scale > 1.5f) 820 else 640,name,content = {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,scale)) {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    Surface(Modifier.fillMaxSize(),color = androidx.compose.ui.graphics.Color.Black,
+                        contentColor = androidx.compose.ui.graphics.Color.White) {
+                        Column(Modifier.padding(22.dp)) {
+                            Column(Modifier.fillMaxWidth().onSizeChanged { height = it.height / density }) {
+                                QualityChoices(false,Quality.BEST) {}
+                            }
+                            Spacer(Modifier.height(24.dp))
+                            QualityChoices(true,Quality.HD) {}
+                        }
+                    }
+                }
+            }
+        })
+        val minimum = expectedRows * 48 + (expectedRows - 1) * 8
+        val maxExtra = if (scale > 1.5f) 100f else 50f
+        assertTrue("Unexpected quality control height $height", height in (minimum + 20f)..(minimum + maxExtra))
     }
 
     @Test fun videoFormats() {
