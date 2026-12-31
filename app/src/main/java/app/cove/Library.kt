@@ -120,10 +120,11 @@ data class LibraryEntry(
     val damaged get() = health == "Changed" || health == "Missing" || health == "Unavailable"
     fun json() = JSONObject(metadata).put("name", name).put("type", type)
         .put("size", size).put("sha256", sha256).put("source", safeSource(source)).put("created", created)
-    fun matches(query: String): Boolean {
-        val text = "$name $title $creator $collection $tags $host $type $date $sha256".lowercase(Locale.ROOT)
-        return query.lowercase(Locale.ROOT).split(' ').all { it in text }
+    val recording by lazy { JSONObject(settings).optBoolean("recording") }
+    private val searchable by lazy {
+        "$name $title $creator $collection $tags $host $type $date $sha256".lowercase(Locale.ROOT)
     }
+    fun matches(query: String) = query.lowercase(Locale.ROOT).split(' ').all { it in searchable }
     companion object {
         fun from(file: SavedFile, item: Transfer) = LibraryEntry(0, file.uri, file.name, file.type, 0, "",
             item.url, item.created, item.options.json().toString(), "{}")

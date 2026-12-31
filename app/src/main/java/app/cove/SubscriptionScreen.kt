@@ -30,6 +30,7 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
     val transfers by app.downloads.items.collectAsStateWithLifecycle()
     var creating by rememberSaveable { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Watch?>(null) }
+    var history by remember { mutableStateOf<Watch?>(null) }
     var retries by remember { mutableIntStateOf(app.retryCount()) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -65,6 +66,13 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
                 if (w.checked > 0) Text("Checked " + DateUtils.getRelativeTimeSpanString(w.checked),
                     style = MaterialTheme.typography.bodySmall)
                 if (w.report.isNotEmpty()) Text(w.report, color = colors.onSurfaceVariant)
+                if (w.history.isNotEmpty()) TextButton({ history = w }) {
+                    Text("Change history (${w.history.size})")
+                }
+                if (w.auto && w.kind == SourceKind.PAGE && !active)
+                    AppearanceSwitch("Save edited items", "Keep a new copy when listing details change.",w.refreshEdits) {
+                        store.change(w.copy(refreshEdits = it))
+                    }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ store.change(w.copy(enabled = true, due = System.currentTimeMillis(), attempt = 0)) },
                         enabled = !active) {
@@ -87,6 +95,18 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
         }
     }
     if (creating) AddWatch(app, seed, defaults) { creating = false }
+    history?.let { watch ->
+        AlertDialog({ history = null }, title = { Text("Change history") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Last 20 listing changes. Unlisted items may have moved outside the preview. Local copies stay in your library.",
+                    style = MaterialTheme.typography.bodySmall)
+                watch.history.forEach { change ->
+                    HorizontalDivider()
+                    Text(change)
+                }
+            }
+        }, confirmButton = { TextButton({ history = null }) { Text("Close") } })
+    }
     removing?.let { watch ->
         AlertDialog({ removing = null }, title = { Text("Remove subscription?") },
             text = { Text("This stops checks and cancels any active transfer for this source. Saved files stay in your library.") },

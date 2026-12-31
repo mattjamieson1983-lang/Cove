@@ -156,6 +156,37 @@ class PreservationTest {
         assertFalse(app.downloads.items.value.single().phase.active)
     }
 
+    @Test fun dashboardCountsUniqueUrisAndExcludesMissingCopiesFromDuplicateEstimates() {
+        val a = LibraryEntry(11,"content://test/1","lake.jpg","image/jpeg",100L,sha,
+            url,System.currentTimeMillis(),"{}","{}","Verified")
+        val rows = listOf(a,a.copy(id=12),a.copy(id=13,uri="content://test/2"),
+            a.copy(id=14,uri="content://test/3",health="Missing"))
+        val stats = LibraryStats(rows, java.time.LocalDate.now())
+        assertEquals(300L,stats.bytes)
+        assertEquals(100L,stats.duplicateBytes)
+        assertEquals(1,stats.issues)
+        assertEquals(3,stats.verified)
+        assertEquals(4,stats.week.sumOf { it.second })
+    }
+
+    @Test fun changeHistoryIsBoundedAndDoesNotFlagOlderEntriesWithoutRevisions() {
+        val watch = Watch(1001,url,SourceKind.PAGE,Options(),24,false,false,true,0L,
+            seen = mapOf("first" to "Photo","second" to "Video","third" to "Old","fourth" to "Legacy"),
+            revisions = mapOf("first" to "abc","second" to "def"), refreshEdits = true,
+            history = List(20) { "event $it" })
+        val current = mapOf("first" to "Photo","second" to "Renamed","fourth" to "Legacy","fifth" to url)
+        val changes = ListingChanges(watch, current, mapOf("first" to "xyz","fourth" to "fresh"))
+        assertEquals(listOf("first","second"),changes.edited)
+        assertEquals(setOf("fifth"),changes.added)
+        assertEquals(setOf("third"),changes.missing)
+        val history = changes.history(1234L,true)
+        assertEquals(20,history.size)
+        assertTrue(history.first().contains("Preview only"))
+        assertFalse(history.first().contains("private"))
+        assertEquals(watch, Watch.read(watch.json()))
+        assertEquals(watch.history,ListingChanges(watch,watch.seen,watch.revisions).history(456L,false))
+    }
+
     @Test fun maintenanceIsOptInAndCanBeDisabled() {
         val jobs = app.getSystemService(JobScheduler::class.java)
         assertTrue(jobs.allPendingJobs.isEmpty())

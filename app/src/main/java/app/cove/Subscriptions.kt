@@ -24,24 +24,64 @@ internal data class Watch(
     val hours: Int, val charging: Boolean, val night: Boolean, val auto: Boolean,
     val due: Long, val enabled: Boolean = true, val report: String = "",
     val seen: Map<String, String> = emptyMap(), val attempt: Int = 0, val checked: Long = 0,
-    val hosts: String = ""
+    val hosts: String = "", val revisions: Map<String,String> = emptyMap(),
+    val history: List<String> = emptyList(), val refreshEdits: Boolean = false
 ) {
     fun json() = JSONObject().put("id", id).put("url", url).put("kind", kind.name)
         .put("options", options.json()).put("hours", hours).put("charging", charging)
         .put("night", night).put("auto", auto).put("due", due).put("enabled", enabled)
         .put("report", report).put("seen", JSONObject(seen)).put("attempt", attempt)
         .put("checked", checked).put("hosts", hosts)
+        .put("revisions", JSONObject(revisions)).put("history", JSONArray(history)).put("refreshEdits", refreshEdits)
     companion object {
         fun read(json: JSONObject): Watch {
             val seen = json.optJSONObject("seen") ?: JSONObject()
+            val revisions = json.optJSONObject("revisions") ?: JSONObject()
+            val history = json.optJSONArray("history") ?: JSONArray()
             return Watch(json.getInt("id"), checkNotNull(extractLink(json.getString("url"))),
                 SourceKind.valueOf(json.getString("kind")), Options.read(json.getJSONObject("options").toString()),
                 json.getInt("hours").coerceIn(0, 720), json.optBoolean("charging"),
                 json.optBoolean("night"), json.optBoolean("auto"), json.optLong("due"),
                 json.optBoolean("enabled"), json.optString("report").take(500),
                 seen.keys().asSequence().take(200).associateWith { seen.optString(it).take(250) },
-                json.optInt("attempt"), json.optLong("checked"), json.optString("hosts").take(500))
+                json.optInt("attempt"), json.optLong("checked"), json.optString("hosts").take(500),
+                revisions.keys().asSequence().take(200).associateWith { revisions.optString(it).take(65) },
+                List(minOf(20,history.length())) { history.optString(it).take(700) }, json.optBoolean("refreshEdits"))
         }
+    }
+}
+
+internal class ListingChanges(
+    private val previous: Watch, private val current: Map<String,String>, revisions: Map<String,String>
+) {
+    val added = current.keys - previous.seen.keys
+    val edited = current.keys.filter { key ->
+        key in previous.seen && (current[key] != previous.seen[key] ||
+            (!previous.revisions[key].isNullOrEmpty() && !revisions[key].isNullOrEmpty() &&
+                revisions[key] != previous.revisions[key]))
+    }
+    val missing = previous.seen.keys - current.keys
+    val summary = "${added.size} new · ${edited.size} changed · ${missing.size} no longer listed"
+
+    fun history(now: Long, limited: Boolean): List<String> {
+        if (added.isEmpty() && edited.isEmpty() && missing.isEmpty()) return previous.history
+        val change = buildString {
+            append(java.time.Instant.ofEpochMilli(now).toString().take(16).replace('T',' ')).append(" UTC\n")
+            append(summary)
+            if (limited) append(" · Preview only")
+            fun detail(label: String, title: String?) {
+                val text = title.orEmpty().replace(Regex("""https?://\S+"""), "[link]").take(70)
+                    .replace('\n',' ').ifBlank { "Untitled" }
+                append("\n$label · $text")
+            }
+            edited.take(2).forEach { key ->
+                val old = previous.seen[key]
+                detail("Changed", if (old == current[key]) old else "${old?.take(30)} → ${current[key]}")
+            }
+            missing.take(2).forEach { detail("Unlisted",previous.seen[it]) }
+            added.take(2).forEach { detail("New",current[it]) }
+        }
+        return (listOf(change.take(700)) + previous.history).take(20)
     }
 }
 
@@ -178,9 +218,13 @@ class Subscriptions(private val app: CoveApp) {
         val w = watches.value.firstOrNull { it.id == id && it.enabled } ?: return null
         if (w.night && ZonedDateTime.now().hour >= 6) return w
         var seen = w.seen
+        var revisions = w.revisions
+        var history = w.history
         var failed = false
         val report = try {
             var limited = false
+            var single = false
+            var markers = emptyMap<String,String>()
             val snapshot = when (w.kind) {
                 SourceKind.FEED -> readFeed(w).also { require(it.isNotEmpty()) }
                 SourceKind.LIVE -> emptyMap()
@@ -188,20 +232,32 @@ class Subscriptions(private val app: CoveApp) {
                     val p = app.engine.preview(w.url, w.options)
                     require(p.error.isEmpty())
                     limited = p.limited
-                    if (p.entries.isEmpty()) mapOf(w.url to p.title)
+                    single = p.entries.isEmpty()
+                    markers = if (single) mapOf(w.url to p.revision)
+                        else p.entries.associate { it.key to it.revision }
+                    if (single) mapOf(w.url to p.title)
                     else p.entries.associate { it.key to it.title }
                 }
             }
-            val added = snapshot.keys - w.seen.keys
-            val changed = snapshot.keys.filter { it in w.seen && w.seen[it] != snapshot[it] }
-            val missing = w.seen.keys - snapshot.keys
+            val changes = ListingChanges(w, snapshot, markers)
             var count = 0
             if (w.auto || w.kind == SourceKind.LIVE) {
                 val store = app.downloads
                 val queued = store.items.value.filter { it.phase == Phase.QUEUED && it.options.scheduled == id }
                 val tasks = if (queued.isNotEmpty()) queued else when (w.kind) {
-                    SourceKind.FEED -> (added + changed).map { uri ->
-                        store.add(uri, w.options.copy(skipExisting = uri !in changed))
+                    SourceKind.FEED -> (changes.added + changes.edited).map { uri ->
+                        store.add(uri, w.options.copy(skipExisting = uri !in changes.edited))
+                    }
+                    SourceKind.PAGE -> {
+                        val edited = changes.edited.toSet()
+                        when {
+                            !w.refreshEdits || edited.isEmpty() -> listOf(store.add(w.url, w.options))
+                            single || w.options.cbz -> listOf(store.add(w.url, w.options.copy(skipExisting = false)))
+                            else -> buildList {
+                                add(store.add(w.url, w.options.copy(skipExisting = false, selected = edited)))
+                                if (changes.added.isNotEmpty() || limited) add(store.add(w.url, w.options))
+                            }
+                        }
                     }
                     else -> listOf(store.add(w.url, w.options))
                 }
@@ -210,15 +266,18 @@ class Subscriptions(private val app: CoveApp) {
                 failed = results.size != tasks.size || results.any { it.phase != Phase.COMPLETE }
                 count = results.sumOf { it.count }
             }
-            if (!failed) seen = snapshot
+            if (!failed) {
+                seen = snapshot
+                revisions = markers
+                history = changes.history(System.currentTimeMillis(), limited)
+            }
             when {
                 failed -> "Transfer failed. Check Downloads."
                 w.kind == SourceKind.LIVE -> "$count recording files saved"
                 else -> buildString {
-                    append("${added.size} new · ${changed.size} changed · ${missing.size} no longer listed")
+                    append(changes.summary)
                     if (w.auto) append(" · $count saved")
                     if (limited) append(" · Comparing first 100")
-                    if (missing.isNotEmpty()) append("\nMissing from list: " + missing.take(3).joinToString { w.seen[it].orEmpty().take(50) })
                 }
             }
         } catch (e: CancellationException) { throw e }
@@ -227,6 +286,7 @@ class Subscriptions(private val app: CoveApp) {
         val now = System.currentTimeMillis()
         val retry = failed && w.kind != SourceKind.LIVE && w.attempt < app.retryCount()
         val next = w.copy(report = report, checked = now, seen = seen,
+            revisions = revisions, history = history,
             attempt = if (retry) w.attempt + 1 else 0, enabled = retry || w.hours != 0,
             due = now + if (retry) (60000L shl w.attempt) else w.hours * 3600000L)
         synchronized(this) {

@@ -1,0 +1,118 @@
+package app.cove
+
+import android.text.format.DateUtils
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+
+internal class LibraryStats(rows: List<LibraryEntry>, today: LocalDate) {
+    val verified = rows.count { it.health == "Verified" }
+    val issues = rows.count { it.damaged }
+    val unchecked = rows.size - verified - issues
+    val last = rows.maxOfOrNull { it.checked } ?: 0L
+    private val unique = rows.distinctBy { it.uri }
+    val bytes = unique.sumOf { it.size }
+    val duplicateBytes = unique.filter { it.sha256.isNotBlank() && !it.damaged }.groupBy { it.sha256 }
+        .values.sumOf { it.first().size * (it.size - 1) }
+    val types = unique.groupBy {
+        when (it.type.substringBefore('/')) {
+            "image" -> "Photos"
+            "audio" -> "Audio"
+            "video" -> "Video"
+            else -> "Other"
+        }
+    }.mapValues { (_, list) -> list.sumOf { it.size } }.toList().sortedByDescending { it.second }
+    private val days = rows.groupingBy { it.date }.eachCount()
+    val week = (6L downTo 0L).map { offset ->
+        val date = today.minusDays(offset)
+        date to (days[date.toString()] ?: 0)
+    }
+    val sources = rows.mapNotNull { it.host.takeIf(String::isNotBlank) }.groupingBy { it }.eachCount()
+        .toList().sortedByDescending { it.second }.take(5)
+}
+
+@Composable
+internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () -> Unit,
+    review: () -> Unit, duplicates: () -> Unit, source: (String) -> Unit, settings: () -> Unit, backup: () -> Unit) {
+    BackHandler(onBack = close)
+    val today = LocalDate.now()
+    val stats = remember(rows, today) { LibraryStats(rows, today) }
+    val limit = app.preferences().getLong("libraryLimit", 0L)
+    fun bytes(count: Long) = Formatter.formatShortFileSize(app, count)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        PageHeader("Library health", close)
+        Column(Modifier.fillMaxWidth().clip(softCorners).background(colors.surfaceContainer).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("${rows.size} items", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            if (rows.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().height(10.dp).clip(softCorners)) {
+                    if (stats.verified > 0) Spacer(Modifier.fillMaxHeight().weight(stats.verified.toFloat()).background(colors.primary))
+                    if (stats.unchecked > 0) Spacer(Modifier.fillMaxHeight().weight(stats.unchecked.toFloat()).background(colors.outlineVariant))
+                    if (stats.issues > 0) Spacer(Modifier.fillMaxHeight().weight(stats.issues.toFloat()).background(colors.error))
+                }
+            }
+            Text("${stats.verified} verified · ${stats.unchecked} awaiting verification")
+            if (stats.issues > 0) FilledTonalButton(review) { Text("Review flagged files (${stats.issues})") }
+            if (stats.last > 0) Text("Last file check · " + DateUtils.getRelativeTimeSpanString(stats.last),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        SectionTitle("Storage")
+        Text(bytes(stats.bytes) + (if (limit > 0) " of ${bytes(limit)}" else "") + " cataloged · ${bytes(app.filesDir.usableSpace)} free on device",
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        stats.types.forEach { (name, size) ->
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(name); Text(bytes(size), color = colors.onSurfaceVariant)
+                }
+                LinearProgressIndicator({ size.toFloat() / stats.bytes.coerceAtLeast(1) }, Modifier.fillMaxWidth())
+            }
+        }
+        if (stats.duplicateBytes > 0) TextButton(duplicates) {
+            Text("Review ${bytes(stats.duplicateBytes)} in duplicate copies")
+        }
+        HorizontalDivider()
+        SectionTitle("Added in the last 7 days")
+        val high = stats.week.maxOf { it.second }.coerceAtLeast(1)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            stats.week.forEach { (date, count) ->
+                Column(Modifier.weight(1f).semantics { contentDescription = "$date · $count files" },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(count.toString(), style = MaterialTheme.typography.labelSmall)
+                    Box(Modifier.height(64.dp).fillMaxWidth().clip(softCorners).background(colors.surfaceContainerHigh)) {
+                        Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(count.toFloat()/high)
+                            .clip(softCorners).background(if (date == today) colors.primary else colors.secondary))
+                    }
+                    Text(date.dayOfWeek.getDisplayName(TextStyle.SHORT,Locale.getDefault()),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        if (stats.sources.isNotEmpty()) SectionTitle("Top sources")
+        stats.sources.forEach { (name, count) ->
+            Row(Modifier.fillMaxWidth().clickable { source(name) }.padding(vertical = 4.dp)) {
+                Text(name,Modifier.weight(1f)); Text(count.toString(),color = colors.primary)
+            }
+        }
+        HorizontalDivider()
+        OptionRow(Icons.Outlined.Storage,"Storage and checks","Library limit and daily verification",settings)
+        OptionRow(Icons.Outlined.Backup,"Backup and restore",
+            app.backupPreferences.getString("outcome",null) ?: "Full ZIP or incremental snapshots", backup)
+    }
+}

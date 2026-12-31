@@ -55,6 +55,7 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
     var importing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var limits by remember { mutableStateOf(false) }
+    var dashboard by rememberSaveable { mutableStateOf(false) }
     var verification by remember { mutableStateOf<Job?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     val loader = remember { ImageLoader.Builder(app).components {
@@ -66,19 +67,26 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
     val used = remember(rows) { rows.storageBytes() }
     val damaged = remember(rows) { rows.count { it.damaged } }
     val active = remember(rows, selected) { rows.filter { it.id in selected } }
-    val visible = remember(rows, query, filter, similar) {
-        rows.filter { e ->
-            (query.isBlank() || e.matches(query)) && (similar?.let { hash ->
-                e.imageHash?.let { java.lang.Long.bitCount(it xor hash) <= 7 } == true
-            } ?: true) && when (filter) {
-                LibraryFilter.ALL -> true
-                LibraryFilter.FAVORITES -> e.favorite
-                LibraryFilter.ISSUE -> e.damaged
-                LibraryFilter.IMAGE -> e.type.startsWith("image/")
-                LibraryFilter.VIDEO -> e.type.startsWith("video/")
-                LibraryFilter.AUDIO -> e.type.startsWith("audio/")
-                LibraryFilter.DUPLICATE -> (copies[e.sha256] ?: 0) > 1
-                LibraryFilter.RECORDINGS -> JSONObject(e.settings).optBoolean("recording")
+    val visible by produceState(rows, rows, query, filter, similar) {
+        val search = query.trim()
+        val mode = filter
+        val reference = similar
+        val catalog = rows
+        value = withContext(Dispatchers.Default) {
+            if (search.isBlank() && reference == null && mode == LibraryFilter.ALL) catalog else catalog.filter { e ->
+                ensureActive()
+                (search.isBlank() || e.matches(search)) && (reference?.let { hash ->
+                    e.imageHash?.let { java.lang.Long.bitCount(it xor hash) <= 7 } == true
+                } ?: true) && when (mode) {
+                    LibraryFilter.ALL -> true
+                    LibraryFilter.FAVORITES -> e.favorite
+                    LibraryFilter.ISSUE -> e.damaged
+                    LibraryFilter.IMAGE -> e.type.startsWith("image/")
+                    LibraryFilter.VIDEO -> e.type.startsWith("video/")
+                    LibraryFilter.AUDIO -> e.type.startsWith("audio/")
+                    LibraryFilter.DUPLICATE -> (copies[e.sha256] ?: 0) > 1
+                    LibraryFilter.RECORDINGS -> e.recording
+                }
             }
         }
     }
@@ -94,6 +102,19 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
         }
     }
     BackHandler(selected.isNotEmpty()) { selected = emptySet() }
+    if (dashboard) {
+        fun show(mode: LibraryFilter, text: String = "") {
+            filter = mode
+            query = text
+            similar = null
+            dashboard = false
+        }
+        LibraryDashboard(app, rows, { dashboard = false }, { show(LibraryFilter.ISSUE) },
+            { show(LibraryFilter.DUPLICATE) }, { show(LibraryFilter.ALL, it) },
+            { limits = true }, { backup(emptySet()) })
+        if (limits) LibrarySettings(app, rows) { limits = false }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (selected.isEmpty()) "Library" else "${selected.size} selected",
@@ -103,14 +124,14 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
                 IconButton({ selected = emptySet() }) { Icon(Icons.Rounded.Close, "Clear selection") }
             } else {
                 IconButton({ importing = true }) { Icon(Icons.Rounded.Add,"Link files or capture page") }
-                IconButton({ limits = true }) { Icon(Icons.Outlined.Storage,"Storage and checks") }
+                IconButton({ dashboard = true }) { Icon(Icons.Outlined.BarChart,"Library health") }
             }
             IconButton({ backup(selected) }) { Icon(Icons.Outlined.Backup, "Backup and restore") }
         }
         if (selected.isEmpty()) {
             Column(Modifier.fillMaxWidth().clip(softCorners).background(colors.surfaceContainer).padding(15.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).clickable { dashboard = true }) {
                         Text(Formatter.formatFileSize(context,used), fontWeight = FontWeight.Bold, fontSize = 22.sp)
                         Text("${rows.size} items · ${rows.count { it.health == "Verified" }} verified",
                             style = MaterialTheme.typography.bodySmall)
@@ -205,7 +226,6 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
             selected = emptySet()
             removing = false
         }) { Text("Remove") } },dismissButton = { TextButton({ removing = false }) { Text("Keep") } })
-    if (limits) LibrarySettings(app, rows) { limits = false }
 }
 
 @Composable

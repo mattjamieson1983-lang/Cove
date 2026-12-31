@@ -159,6 +159,17 @@ class EngineTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
 
+    def test_subscription_revisions_ignore_volatile_fields(self):
+        item = {"width": 700, "height": 400, "description": "private notes", "view_count": 4,
+                "url": "https://example.org/signed?token=secret"}
+        before = preview._revision(item)
+        self.assertNotIn("private", before)
+        self.assertNotIn("secret", before)
+        self.assertEqual(before, preview._revision(dict(item, view_count=90, url="https://example.org/new")))
+        self.assertNotEqual(before, preview._revision(dict(item, width=900)))
+        self.assertNotEqual(before, preview._revision(dict(item, description="edited")))
+        self.assertEqual("", preview._revision({"url": "https://example.org/new"}))
+
     def test_real_directlink_filter_cancel_and_limit(self):
         with HTTPServer(("127.0.0.1", 0), LocalImage) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)

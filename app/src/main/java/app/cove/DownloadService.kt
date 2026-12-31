@@ -35,6 +35,8 @@ class TransferListener(
     }
     private var details = JSONObject()
     private val storage by lazy { TransferStorage(app, folder, item.options.destination) }
+    private var measured: List<LibraryEntry>? = null
+    private var measuredBytes = 0L
 
     fun cancelled() = !running() || when (app.downloads.find(item.id)?.phase) {
         Phase.RUNNING, Phase.FINISHING -> false
@@ -47,7 +49,12 @@ class TransferListener(
     fun shouldSkip(key: String) = app.downloads.skip(item.id, key)
     fun storageIssue(incoming: Long, published: Long, mergeExtra: Long): String {
         val cap = app.getSharedPreferences("options", Context.MODE_PRIVATE).getLong("libraryLimit", 0)
-        val issue = if (cap > 0 && app.library.entries.value.storageBytes() + published > cap)
+        val entries = app.library.entries.value
+        if (cap > 0 && measured !== entries) {
+            measuredBytes = entries.storageBytes()
+            measured = entries
+        }
+        val issue = if (cap > 0 && measuredBytes + published > cap)
             "Cove library size limit reached. Adjust it in Library."
         else storage.issue(incoming, published, mergeExtra)
         if (issue.isNotEmpty()) storageAlert(app, issue)

@@ -24,7 +24,7 @@ internal fun backupState(app: CoveApp): JSONObject {
                 .put("options", it.options.portable().json())
         }))
         .put("subscriptions", JSONArray(app.subscriptions.watches.value.map {
-            it.copy(options = it.options.portable(), seen = emptyMap()).json()
+            it.copy(options = it.options.portable(), seen = emptyMap(), revisions = emptyMap(), history = emptyList()).json()
         }))
 }
 

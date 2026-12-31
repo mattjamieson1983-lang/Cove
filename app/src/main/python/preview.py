@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import engine
 from downloader import (
     IMAGES, VIDEOS, _Finished, _format_id, _gallery_config, _gallery_key, _http_url, _size,
-    _video_selection, _yt_options,
+    _video_selection, _yt_options, _stable_key,
 )
 
 PAGE_SIZE = 100
@@ -22,6 +22,16 @@ def _thumbnail(value):
 
 def _label(value, fallback=""):
     return str(value or fallback)[:240]
+
+
+def _revision(info):
+    """Compare stable metadata without persisting raw descriptions or signed links."""
+    keys = ("width", "height", "filesize", "duration", "timestamp", "modified_timestamp",
+            "upload_date", "date", "uploader", "creator", "extension", "description")
+    fields = {key: str(info[key])[:4096] for key in keys
+              if info.get(key) is not None and isinstance(info[key], (str, int, float))}
+    return _stable_key("r", fields) if fields else ""
+
 
 def _formats(info):
     formats = {}
@@ -82,7 +92,7 @@ def _gallery(pkg, url, media, control, ffmpeg):
                 thumbnail = link
             state["entries"].append({
                 "key": key, "title": _label(name, f"Item {len(seen)}"),
-                "detail": ext.upper(), "thumbnail": _thumbnail(thumbnail),
+                "detail": ext.upper(), "thumbnail": _thumbnail(thumbnail), "revision": _revision(data),
             })
 
         def handle_queue(self, link, data):
@@ -133,6 +143,7 @@ def _video(url, control, ffmpeg, settings):
                 return {"error": "Couldn’t load information for this link."}
             state = {
                 "kind": "video", "title": _label(info.get("title"), urlsplit(url).hostname),
+                "revision": _revision(info),
                 "thumbnail": _thumbnail(info.get("thumbnail")),
                 "uploader": _label(info.get("uploader") or info.get("channel")),
                 "duration": int(info.get("duration") or 0),
@@ -148,6 +159,7 @@ def _video(url, control, ffmpeg, settings):
                     items[key] = {
                         "key": key, "title": _label(entry.get("title"), f"Video {len(items) + 1}"),
                         "thumbnail": _thumbnail(entry.get("thumbnail")),
+                        "revision": _revision(entry),
                     }
                 state["kind"] = "playlist"
                 state["entries"] = list(items.values())
