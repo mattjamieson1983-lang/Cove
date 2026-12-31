@@ -59,8 +59,9 @@ internal class BackupArchive(
         return sha.hexDigest()
     }
 
-    fun write(output: OutputStream, items: List<BackupItem>, state: JSONObject? = null) {
-        if (items.isEmpty() && state == null) throw BackupIssue("No files selected for backup.")
+    fun write(output: OutputStream, items: List<BackupItem>, state: JSONObject? = null, index: JSONObject? = null) {
+        if (items.isEmpty() && state == null && index == null) throw BackupIssue("No files selected for backup.")
+        require(index == null || items.isEmpty())
         require(items.size <= FILE_LIMIT)
         require(!protected || password.length >= 12)
         require(state == null || protected)
@@ -90,8 +91,10 @@ internal class BackupArchive(
                     manifest?.append(line(path, value))
                 }
                 document("bagit.txt", bag, tags)
-                val info = JSONObject().put("version", 1).put("files", items.size).put("state", state != null)
+                val info = JSONObject().put("version", if (index == null) 1 else 2)
+                    .put("files", items.size).put("state", state != null)
                 document("data/cove.json", info.toString().toByteArray(), payload)
+                if (index != null) document("data/index.json", index.toString().toByteArray(), payload)
                 if (state != null) document("data/state.json", state.toString().toByteArray(), payload)
                 var remaining = MAX_DOCUMENT
                 items.forEachIndexed { index, item ->
@@ -120,7 +123,8 @@ internal class BackupArchive(
     }
 
     /** The caller stages all output until this returns and removes unfinished files on errors. */
-    fun read(input: InputStream, createPending: (JSONObject, Long, String) -> OutputStream): JSONObject? {
+    fun read(input: InputStream, onIndex: ((JSONObject) -> Unit)? = null,
+        createPending: (JSONObject, Long, String) -> OutputStream): JSONObject? {
         val key = password.toCharArray()
         val payload = StringBuilder()
         val tags = StringBuilder()
@@ -149,12 +153,18 @@ internal class BackupArchive(
                 require(document("bagit.txt", 1024, tags).contentEquals(bag))
                 val info = JSONObject(document("data/cove.json", 4096, payload).toString(Charsets.UTF_8))
                 val count = info.getInt("files")
-                require(info.getInt("version") == 1 && count in 0..FILE_LIMIT)
+                val version = info.getInt("version")
+                require(version in 1..2 && count in 0..FILE_LIMIT)
+                val index = if (version == 2) {
+                    if (onIndex == null) throw BackupIssue("Select Incremental and open the snapshot in its backup folder.")
+                    require(count == 0)
+                    JSONObject(document("data/index.json", MAX_DOCUMENT, payload).toString(Charsets.UTF_8))
+                } else null
                 val state = if (info.getBoolean("state")) {
                     require(protected)
                     JSONObject(document("data/state.json", MAX_DOCUMENT, payload).toString(Charsets.UTF_8))
                 } else null
-                require(count > 0 || state != null)
+                require(count > 0 || state != null || index != null)
                 var remaining = MAX_DOCUMENT
                 repeat(count) { index ->
                     progress(index + 1, count)
@@ -185,6 +195,7 @@ internal class BackupArchive(
                     require(trailing <= 32L * 1024 * 1024)
                 }
                 require(source.complete())
+                if (index != null) onIndex!!(index)
                 return state
             }
         } finally {

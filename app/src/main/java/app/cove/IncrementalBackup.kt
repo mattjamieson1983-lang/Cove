@@ -1,0 +1,124 @@
+package app.cove
+
+import java.io.*
+import java.security.DigestOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal interface BackupFolder {
+    fun put(name: String, write: (OutputStream) -> Unit)
+    fun read(name: String, consume: (InputStream) -> Unit)
+    /** Null means missing. Providers which cannot supply a size return -1. */
+    fun size(name: String): Long?
+    fun snapshots(): List<String>
+}
+
+internal val snapshotName = Regex("""cove-snapshot-\d{8}-\d{6}-[0-9a-f]{8}\.zip""")
+private val blobName = Regex("""cove-media-[0-9a-f]{32}\.zip""")
+private val shaPattern = Regex("[0-9a-f]{64}")
+internal data class SnapshotResult(val name: String, val uploaded: Int, val reused: Int)
+private data class Blob(val name: String, val bytes: Long)
+private data class SnapshotFile(val meta: JSONObject, val sha: String, val size: Long, val blob: Blob)
+
+/** Each index describes a complete point in time. An object belongs to a folder and can
+ * be referenced by multiple snapshots. There are no paths or credentials in object IDs. */
+internal class IncrementalBackup(
+    private val folder: BackupFolder, private val password: String, private val active: () -> Boolean,
+    private val status: (String) -> Unit
+) {
+    private val bag = BackupArchive(password, active)
+    private fun checkActive() { if (!active()) throw InterruptedIOException() }
+
+    private fun put(name: String, write: (OutputStream) -> Unit): Long {
+        checkActive()
+        val digest = MessageDigest.getInstance("SHA-256")
+        folder.put(name) { write(DigestOutputStream(it, digest)) }
+        checkActive()
+        var bytes = -1L
+        val expected = digest.hexDigest()
+        folder.read(name) {
+            val (actual, count) = fingerprint(it) { !active() }
+            if (expected != actual) throw BackupIssue("The uploaded copy failed verification. The previous snapshot is unchanged.")
+            bytes = count
+        }
+        check(bytes > 0)
+        return bytes
+    }
+
+    private fun index(name: String): Pair<List<SnapshotFile>, JSONObject?> {
+        if (!snapshotName.matches(name)) throw BackupIssue("Choose a Cove snapshot ZIP from this backup folder.")
+        var index: JSONObject? = null
+        var state: JSONObject? = null
+        checkActive()
+        folder.read(name) { stream ->
+            state = bag.read(stream, onIndex = { index = it }) { _, _, _ -> throw BackupIssue("Expected a snapshot index.") }
+        }
+        val rows = checkNotNull(index).getJSONArray("files")
+        require(rows.length() <= 50_000)
+        return List(rows.length()) { i ->
+            val meta = rows.getJSONObject(i)
+            val blob = Blob(meta.getString("object"), meta.getLong("objectBytes"))
+            val sha = meta.getString("sha256")
+            val size = meta.getLong("size")
+            require(blobName.matches(blob.name) && blob.bytes > 0 && shaPattern.matches(sha) && size >= 0)
+            SnapshotFile(meta, sha, size, blob)
+        } to state
+    }
+
+    fun save(items: List<BackupItem>, state: JSONObject?, previous: String?): SnapshotResult {
+        require(items.size <= 50_000 && (state == null || password.length >= 12))
+        require(items.all { shaPattern.matches(it.sha256) && it.size >= 0 })
+        val old = if (previous.isNullOrEmpty()) emptyMap() else index(previous).first.associateBy { it.sha }
+        val objects = mutableMapOf<String, Blob>()
+        val rows = JSONArray()
+        var uploads = 0
+        items.forEachIndexed { i, item ->
+            checkActive()
+            status("Checking file ${i+1} of ${items.size}")
+            val blob = objects.getOrPut(item.sha256) {
+                val last = old[item.sha256]
+                val length = last?.let { folder.size(it.blob.name) }
+                if (last != null && last.size == item.size && (length == last.blob.bytes || length == -1L)) {
+                    last.blob
+                } else {
+                    val name = "cove-media-" + UUID.randomUUID().toString().replace("-", "") + ".zip"
+                    val data = item.copy(metadata = JSONObject().put("name", "payload.bin"))
+                    val count = put(name) { bag.write(it, listOf(data)) }
+                    uploads++
+                    Blob(name, count)
+                }
+            }
+            rows.put(JSONObject(item.metadata.toString()).put("sha256", item.sha256).put("size", item.size)
+                .put("object", blob.name).put("objectBytes", blob.bytes))
+        }
+        checkActive()
+        val name = backupName().replaceFirst("cove-", "cove-snapshot-")
+        status("Saving index · $uploads new files")
+        put(name) { bag.write(it, emptyList(), state, JSONObject().put("files", rows)) }
+        return SnapshotResult(name, uploads, items.size - uploads)
+    }
+
+    /** Restore reads and authenticates the index before resolving any object in its own folder.
+     * Filtered recovery fetches only requested hashes. The caller stages every file until success. */
+    fun restore(name: String, wanted: Set<String>?,
+        create: (JSONObject, Long, String) -> OutputStream): JSONObject? {
+        val (items, state) = index(name)
+        val needed = if (wanted == null) items else items.filter { it.sha in wanted }.distinctBy { it.sha }
+        needed.forEachIndexed { i, item ->
+            checkActive()
+            status("Reading object ${i+1} of ${needed.size}")
+            var found = false
+            folder.read(item.blob.name) { input ->
+                val unexpected = bag.read(input) { _, length, sha ->
+                    require(!found && sha == item.sha && length == item.size)
+                    found = true
+                    create(item.meta, length, sha)
+                }
+                require(found && unexpected == null)
+            }
+        }
+        return state
+    }
+}

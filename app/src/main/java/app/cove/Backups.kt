@@ -46,6 +46,12 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var password by remember { mutableStateOf("") }
     var repeatPassword by remember { mutableStateOf("") }
     var includeState by remember { mutableStateOf(false) }
+    var incremental by remember { mutableStateOf(false) }
+    var autoRepair by remember { mutableStateOf(false) }
+    var fresh by remember { mutableStateOf(false) }
+    var snapshots by remember { mutableStateOf(emptyList<String>()) }
+    var choosing by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf("") }
     var remoteName by remember { mutableStateOf(prefs.getString("lastRemote", "").orEmpty()) }
     var scheduled by remember { mutableStateOf(prefs.contains("schedule")) }
     var status by remember { mutableStateOf("") }
@@ -59,7 +65,15 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     val exportable = (if (remote) endpoint.isNotBlank() else tree.isNotBlank()) &&
         validPassword && (!includeState || protected) && (files.isNotEmpty() || includeState)
     val settings = BackupSettings(if (remote) "" else tree, if (remote) endpoint.trim() else "",
-        if (remote) username else "", if (remote) secret else "", password, includeState)
+        if (remote) username else "", if (remote) secret else "", password, includeState,
+        incremental, incremental && autoRepair, incremental && fresh)
+    val ready = if (remote) endpoint.isNotBlank() else tree.isNotBlank()
+    val key = remember(remote, tree, endpoint, username) { settings.snapshotKey() }
+    LaunchedEffect(key, incremental) {
+        snapshot = prefs.getString(key, "").orEmpty()
+        snapshots = emptyList()
+        fresh = false
+    }
 
     fun launch(action: String, document: Uri? = null) {
         if (work != null) return
@@ -77,11 +91,24 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             BackupJobs.schedule(app, settings.takeIf { action == "schedule" })
                             if (action == "schedule") "Daily checks enabled." else "Automatic backups disabled."
                         }
-                        "restore" -> BackupJobs.restore(app, settings, document, remoteName.trim(), active, update)
+                        "list" -> {
+                            snapshots = settings.folder(app).snapshots()
+                            choosing = snapshots.isNotEmpty()
+                            if (choosing) "" else "No Cove snapshots found in this folder."
+                        }
+                        "repair" -> BackupJobs.repair(app, settings, snapshot.trim(), active, update)
+                        "restore" -> BackupJobs.restore(app, settings, document,
+                            if (incremental) snapshot.trim() else remoteName.trim(), active, update)
                         else -> {
                             val filename = BackupJobs.save(app, settings, selected, active, update)
-                            if (remote) remoteName = filename
-                            "Saved and verified $filename"
+                            if (incremental) {
+                                snapshot = filename
+                                fresh = false
+                                "Snapshot saved · " + prefs.getString("lastSummary", "") + "\n" + filename
+                            } else {
+                                if (remote) remoteName = filename
+                                "Saved and verified $filename"
+                            }
                         }
                     }
                 }
@@ -131,8 +158,13 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         }
         SectionTitle(if (selected.isEmpty()) "Your library" else "Selected items")
         val size = remember(files) { Formatter.formatShortFileSize(app, files.sumOf { it.size }) }
-        Text("${files.size} files · $size\nCove saves a BagIt ZIP with media, metadata and SHA-256 checksums. " +
-            "It reads the saved copy back to verify it.", color = colors.onSurfaceVariant)
+        Text("${files.size} files · $size", color = colors.onSurfaceVariant)
+        if (selected.isEmpty()) {
+            Choices(listOf(false, true), incremental, { if (it) "Incremental" else "Full ZIP" }) { incremental = it }
+        }
+        Text(if (incremental) "Each snapshot reuses media in this folder. Keep the snapshot and all cove-media ZIPs together."
+            else "A complete BagIt ZIP with media, metadata and checksums. Cove verifies the saved copy.",
+            color = colors.onSurfaceVariant)
         Choices(listOf(false, true), remote, { if (it) "WebDAV" else "Folder" }) { remote = it }
         if (remote) {
             OutlinedTextField(endpoint, {
@@ -173,16 +205,22 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 Switch(includeState, { includeState = it }, enabled = protected)
             }
         }
-        ActionButton("Create backup", Icons.Rounded.Archive, {
+        if (incremental && prefs.contains(key)) {
+            AppearanceSwitch("Start a new set", "Upload every file again if you changed passphrase or lost the previous index.", fresh) { fresh = it }
+        }
+        ActionButton(if (incremental) "Create snapshot" else "Create backup", Icons.Rounded.Archive, {
             if (protected) launch("save") else confirm = "plain"
         }, exportable)
         if (selected.isEmpty()) {
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
             SectionTitle("Automatic backups")
-            Text("Check daily for changes. Each new snapshot includes the full library. Previous backups are kept.",
+            Text("Check daily while charging on an unmetered network. Previous backups are kept.",
                 color = colors.onSurfaceVariant)
+            if (incremental) AppearanceSwitch("Repair from the last snapshot",
+                "Verify daily. Recover changed or missing files with matching checksums into Downloads/Cove/Restored. Keep originals.",
+                autoRepair) { autoRepair = it }
             if (scheduled) Text(prefs.getString("outcome", "").orEmpty())
-            OutlinedButton({ confirm = "schedule" }, Modifier.fillMaxWidth(), enabled = exportable) {
+            OutlinedButton({ confirm = "schedule" }, Modifier.fillMaxWidth(), enabled = exportable && !fresh) {
                 Text(if (scheduled) "Replace schedule with these settings" else "Enable daily checks")
             }
             if (scheduled) TextButton({ launch("disable") }) { Text("Turn off automatic backups") }
@@ -190,16 +228,33 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             SectionTitle("Restore")
             Text("Open a trusted Cove backup to add copies to Downloads/Cove/Restored. " +
                 "Use the archive passphrase above if encrypted.", color = colors.onSurfaceVariant)
-            if (remote) OutlinedTextField(remoteName, { remoteName = it.take(180) },
+            if (incremental) {
+                OutlinedButton({ launch("list") }, Modifier.fillMaxWidth(), enabled = ready) { Text("Browse snapshots") }
+                OutlinedTextField(snapshot, { snapshot = it.take(120) }, Modifier.fillMaxWidth(),
+                    singleLine = true, label = { Text("Snapshot file name") })
+                OutlinedButton({ confirm = "repair" }, Modifier.fillMaxWidth(),
+                    enabled = ready && snapshotName.matches(snapshot.trim()) && entries.any { it.damaged }) {
+                    Text("Repair from snapshot")
+                }
+            } else if (remote) OutlinedTextField(remoteName, { remoteName = it.take(180) },
                 Modifier.fillMaxWidth(), singleLine = true, label = { Text("Backup file name") })
-            ActionButton(if (remote) "Restore from WebDAV" else "Choose ZIP to restore",
-                Icons.Rounded.Restore, { confirm = "restore" }, !remote || (endpoint.isNotBlank() && remoteName.isNotBlank()))
+            ActionButton(if (incremental) "Restore snapshot" else if (remote) "Restore from WebDAV" else "Choose ZIP to restore",
+                Icons.Rounded.Restore, { confirm = "restore" }, if (incremental) ready && snapshotName.matches(snapshot.trim())
+                    else !remote || (endpoint.isNotBlank() && remoteName.isNotBlank()))
         }
         Spacer(Modifier.height(20.dp))
     }
 
+    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("Recent snapshots") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            snapshots.take(60).forEach { name ->
+                TextButton({ snapshot = name; choosing = false }) { Text(name) }
+            }
+        } }, confirmButton = { TextButton({ choosing = false }) { Text("Close") } })
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
+            "repair" -> "Repair changed and missing files?" to
+                "Cove will link affected library entries to verified copies in Downloads/Cove/Restored. Existing files stay in place."
             "schedule" -> "Enable automatic backups?" to
                 ("Cove will store these settings and any passwords using Android Keystore. " +
                     if (protected) "Scheduled archives will be encrypted." else "Scheduled ZIPs will be unencrypted.")
@@ -217,7 +272,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 confirm = ""
                 when {
                     action == "cancel" -> work?.cancel()
-                    action == "restore" && !remote -> filePicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                    action == "restore" && !remote && !incremental -> filePicker.launch(arrayOf("application/zip", "application/octet-stream"))
                     else -> launch(action)
                 }
             }) { Text(if (confirm == "cancel") "Stop" else "Continue") } },

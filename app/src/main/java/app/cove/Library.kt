@@ -173,6 +173,27 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
         for (id in ids) db.delete("library","id=?",arrayOf(id.toString()))
     }
 
+    internal fun repairBatch(items: List<RestoredMedia>, targets: Map<String, List<LibraryEntry>>): Int {
+        var count = 0
+        transaction {
+            for (item in items) {
+                require(Uri.parse(item.file.uri).scheme == "content")
+                for (entry in targets.getValue(item.sha256)) {
+                    require(entry.size == item.size && entry.sha256 == item.sha256 && entry.sha256.isNotEmpty())
+                    val updated = db.update("library", ContentValues().apply {
+                        put("uri", item.file.uri)
+                        put("health", "Verified")
+                        put("checked", System.currentTimeMillis())
+                    }, "id=? AND uri=? AND sha=? AND health IN ('Changed','Missing')",
+                        arrayOf(entry.id.toString(), entry.uri, item.sha256))
+                    check(updated == 1) { "The item changed during repair." }
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
     internal fun restoreBatch(items: List<RestoredMedia>) = transaction {
         for (item in items) {
             val incoming = item.metadata
