@@ -2,16 +2,33 @@
   <img src="docs/branding/cove-banner.png" width="100%" alt="Cove">
 </p>
 
-Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dlp**, **Streamlink**, and bundled **FFmpeg**. The engines run on your device in a single APK. Cove can also import completed downloads from your own Cyberdrop-DL library.
+Save galleries, playlists, live streams and web pages on Android. Search your collection, check that the files are intact and make a verified backup you can take to another device.
+
+Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your device in one APK. It can also import completed downloads from your own Cyberdrop-DL library.
 
 **Android 10+ · ARM64 and x86-64**
 
-[GitHub releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.0.0/Cove-2.0.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.0.0/Cove-2.0.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
   <img src="docs/screenshots/formats.png" width="31%" alt="Video formats showing resolution, codec, container, and size">
   <img src="docs/screenshots/queue.png" width="31%" alt="Download queue with retry and clear cancelled actions">
+</p>
+
+## Preserve a collection
+
+1. **Save the originals.** In **Download options**, turn on **Archive mode** to save media alongside source details, descriptions, metadata and a SHA-256 manifest. Choose **Best video** for the highest available quality or select a specific format in Preview.
+2. **Organize and verify.** Open **Library** to search by title, creator, tag or date. Long-press to select files. Choose **Verify all** to find changed, missing or inaccessible copies. Clearing the queue keeps your library.
+3. **Watch for changes.** Open **Sources** to follow a gallery, playlist or RSS/Atom feed, or to schedule a recording. Choose when Android can start a check and whether to save media.
+4. **Keep a second copy.** Open **Settings → Backup and restore**. Select a folder or HTTPS WebDAV server. Cove reads the saved ZIP back to verify it. Set an archive passphrase to encrypt the backup and optionally include settings and history.
+
+[Read the preservation guide](docs/preservation.md) for template examples, backup limits, restoration and recording recovery.
+
+<p align="center">
+  <img src="docs/screenshots/library.png" width="31%" alt="Library with filters, search and file verification">
+  <img src="docs/screenshots/subscriptions.png" width="31%" alt="Subscription status, network and charging requirements and retries">
+  <img src="docs/screenshots/backup.png" width="31%" alt="Backups to a folder or WebDAV with optional encryption">
 </p>
 
 ## Download workflow
@@ -22,13 +39,13 @@ Download galleries, playlists, and video on Android with **gallery-dl**, **yt-dl
 | **Batch and archive** | Paste links, import a text list, or package a gallery as CBZ. Skip items Cove has already saved to the destination. |
 | **Recover transfers** | Retry failed jobs in place. Cove checks the server’s file validator before reusing partial bytes for eligible direct links. |
 | **Save on your terms** | Choose a folder, save links for later, or wait for an unmetered connection. Cove checks local space for downloads, merges, and file saving. |
-| **Record live streams** | Preview available Streamlink qualities and set a recording length or finish and save from the queue. |
+| **Record live streams** | Preview available Streamlink qualities and set a recording length, split into parts, or finish and save from the queue. |
 | **Import completed collections** | Browse an authenticated Cyberdrop-DL library and save a whole collection or selected files. |
-| **Keep engines current** | Update or roll back gallery-dl and yt-dlp in Settings. FFmpeg, ffprobe, and optional aria2 acceleration ship with Cove. |
+| **Keep engines current** | Update or roll back gallery-dl, yt-dlp and Streamlink in Settings. FFmpeg, ffprobe, and optional aria2 acceleration ship with Cove. |
 
 ## Install and use
 
-Choose the ARM64 installer for most phones or the universal APK for ARM64 and x86-64. The feature guide describes the current source on GitHub. See each release’s notes for its included features. [GitHub releases](https://github.com/mattjamieson1983-lang/Cove/releases)
+Install **one APK**. Choose ARM64 for most phones or universal for ARM64 and x86-64. For [Obtainium](https://github.com/ImranR98/Obtainium), add `https://github.com/mattjamieson1983-lang/Cove` as a GitHub source. To select the smaller build, filter APK assets with `-arm64\.apk$`.
 
 Open the APK on the phone, or use `adb install -r path/to/Cove.apk`. Cove’s published APKs share its development signing key. Use a persistent signing key for your own distribution.
 
@@ -52,7 +69,7 @@ Open the APK on the phone, or use `adb install -r path/to/Cove.apk`. Cove’s pu
 
 - **Retry failed** requeues failed entries with their options and saved items. Open a cancelled entry to retry it individually. Active work and failures appear first.
 - **Clear cancelled** removes cancelled entries and their partial files. **Clear recent downloads** removes all finished entries and associated partials from the home screen.
-- For eligible direct HTTP or HTTPS file links handled by gallery-dl, Cove keeps partial bytes in app cache. It resumes when the server confirms the same strong ETag, content length, and byte range. A changed response starts the transfer over.
+- For eligible direct HTTP or HTTPS file links handled by gallery-dl, Cove keeps partial bytes in private storage excluded from Android backups. It resumes when the server confirms the same strong ETag, content length, and byte range. A changed response starts the transfer over.
 - Cove checks available space for working files and for Android storage volumes it can measure. Third-party storage providers manage their own quotas.
 
 When the link field is empty, **Download clipboard link** queues the first supported URL from the clipboard using your current options. The existing **Paste** button lets you review the link before starting. The shortcut is inspired by [Gabi’s clipboard action](https://github.com/Hotaro26/gabi#instant-clipboard-action).
@@ -82,7 +99,7 @@ File type filtering uses extensions. A retry checks the source again for missing
 
 1. Select **Streamlink** in **Download options**. Open **Preview** to select an available quality for the stream.
 2. For a live capture, enable **Record live stream** or use **Record stream** in a live preview. You can enter a recording length in minutes.
-3. Open the active transfer or its notification to **Finish and save**. **Cancel** discards the active capture.
+3. Open the active transfer or its notification to **Finish and save**. **Discard recording** discards the unfinished capture. If you split recordings, completed parts stay saved. See [recording recovery](docs/preservation.md#record-and-recover).
 
 Streamlink 8.7.0 uses its HTTP, HLS, and DASH readers. Cove uses its bundled FFmpeg when a stream needs separate tracks merged. Live captures save as distinct files, even when they share a source URL. [Streamlink documentation](https://streamlink.github.io/)
 
@@ -92,18 +109,20 @@ Run Cyberdrop-DL separately and serve its completed media folders using the Cove
 
 ## Updating download engines
 
-Open **Settings → Download engines** and select **Check for updates** under **gallery-dl** or **yt-dlp**. Choose **Install** when a compatible version appears. Each engine can independently **Restore bundled version**. Changes apply after active downloads finish. Cove ships with gallery-dl 1.32.23 and yt-dlp 2026.12.12.
+Open **Settings → Download engines** and select **Check for updates** under **gallery-dl**, **yt-dlp** or **Streamlink**. Choose **Install** when a compatible version appears. Each engine can independently **Restore bundled version**. Changes apply after active downloads finish. Cove ships with gallery-dl 1.32.23, yt-dlp 2026.12.12 and Streamlink 8.7.0.
 
 - The updater contacts the corresponding PyPI project over HTTPS on request. It accepts stable, non-yanked pure-Python wheels served by files.pythonhosted.org. It checks runtime and dependency compatibility, download size, the SHA-256 digest published by PyPI and the wheel structure.
 - A verified wheel stays in app-private, non-backed-up storage. Python imports it directly. The updater checks the package version, module path and basic extractor API before atomically switching the active manifest. The switch waits for the current job. A failed preflight keeps the old installation.
 - The bundled copy always remains in the APK. A newer bundled release supersedes an older installed wheel. Corrupt installations are deactivated and can be checked again in Settings.
-- This model trusts PyPI and the gallery-dl publisher. A package digest checks integrity against PyPI metadata. It is not an independent publisher signature. Updated Python code runs with Cove’s privileges. New native dependencies or Python changes require an APK update.
+- This model trusts PyPI and each project’s publisher. A package digest checks integrity against PyPI metadata. It is not an independent publisher signature. Updated Python code runs with Cove’s privileges. New native dependencies or Python changes require an APK update.
 
-The Cove APK includes **FFmpeg and ffprobe**. To update them, install a newer Cove release over your existing installation. The two Python engines still update from Settings.
+The Cove APK includes **FFmpeg and ffprobe**. To update them, install a newer Cove release over your existing installation. The three Python engines update independently in Settings.
 
 ## Data and permissions
 
-The app stores URLs, saved links, status, options, duplicate records, and file references in a private SQLite database. Treat URLs with access tokens as sensitive. Completed media goes into shared storage using MediaStore or a folder you grant access to through Android’s picker. Temporary files live in app cache. Cove uses the clipboard when you tap Paste or Download clipboard link. Internet access is used for the media sources you select and manual update checks. There is no analytics service.
+Cove stores URLs, subscriptions, settings, file references, duplicate records and metadata in app-private storage. Treat source URLs, archives and snapshots as sensitive. Archive manifests omit URL queries and fragments, but media, web pages, descriptions and file names can still contain private information. Encrypted app-data backups can contain full URLs.
+
+Cove uses MediaStore or folders you grant through Android’s picker. Unfinished recordings and eligible partial downloads stay in private storage for recovery. Cove reads the clipboard when you tap Paste or Download clipboard link. Network access covers selected sources, updates, web captures and configured providers. Android can resume scheduled jobs after reboot. There is no analytics service.
 
 ## Build
 
@@ -130,7 +149,7 @@ Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your release 
 
 ## Verification
 
-Robolectric tests cover queue recovery, storage estimates, and rendering at two phone sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
+Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, storage estimates and rendering at two phone sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv .venv
@@ -153,6 +172,8 @@ COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s t
 - `app/src/main/python/resume.py` validates direct HTTP transfers and records checkpoints for resuming them.
 - `app/src/main/python/aria2_bridge.py` connects the optional native downloader to yt-dlp and Cove’s queue.
 - `app/src/main/python/streamlink_bridge.py` resolves streams and records or saves them through Cove’s queue.
+- `app/src/main/python/recording.py` handles local recording recovery and segmented capture.
+- `Library.kt`, `Subscriptions.kt` and the `Backup*.kt` files implement the catalog, background checks and portable backups.
 - `app/src/main/python/cyberdrop_bridge.py` reads media from the standalone provider in `tools/cyberdrop-library.py`.
 - `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
 - `app/src/main/res/drawable` contains the original vector illustrations and icons.
