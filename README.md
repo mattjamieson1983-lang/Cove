@@ -4,7 +4,7 @@
 
 Save galleries, playlists, live streams and web pages on Android. Search your collection, check that the files are intact and make a verified backup you can take to another device.
 
-Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your device in one APK. It can also import completed downloads from your own Cyberdrop-DL library.
+Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your device in one APK.
 
 **Android 10+ · ARM64 and x86-64**
 
@@ -41,7 +41,6 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 | **Recover transfers** | Retry failed jobs in place. Cove checks the server’s file validator before reusing partial bytes for eligible direct links. |
 | **Save on your terms** | Choose a folder, save links for later, or wait for an unmetered connection. Cove checks local space for downloads, merges, and file saving. |
 | **Record live streams** | Preview available Streamlink qualities and set a recording length, split into parts, or finish and save from the queue. |
-| **Import completed collections** | Browse an authenticated Cyberdrop-DL library and save a whole collection or selected files. |
 | **Keep engines current** | Update or roll back gallery-dl, yt-dlp and Streamlink in Settings. FFmpeg, ffprobe, and optional aria2 acceleration ship with Cove. |
 
 ## Install and use
@@ -104,10 +103,6 @@ File type filtering uses extensions. A retry checks the source again for missing
 
 Streamlink 8.7.0 uses its HTTP, HLS, and DASH readers. Cove uses its bundled FFmpeg when a stream needs separate tracks merged. Live captures save as distinct files, even when they share a source URL. [Streamlink documentation](https://streamlink.github.io/)
 
-### Cyberdrop-DL library
-
-Run Cyberdrop-DL separately and serve its completed media folders using the Cove library provider. Open **Settings → Download engines → Cyberdrop-DL library** and enter the HTTPS address and access token. Use **Browse Cyberdrop-DL library** on the home screen to choose a collection. Preview files before saving, or queue a whole collection with Cove’s file limits, folder settings, and duplicate tracking. [Provider setup](docs/cyberdrop-library.md)
-
 ## Updating download engines
 
 Open **Settings → Download engines** and select **Check for updates** under **gallery-dl**, **yt-dlp** or **Streamlink**. Choose **Install** when a compatible version appears. Each engine can independently **Restore bundled version**. Changes apply after active downloads finish. Cove ships with gallery-dl 1.32.23, yt-dlp 2026.12.12 and Streamlink 8.7.0.
@@ -159,7 +154,7 @@ python -m pip install gallery-dl==1.32.23 requests==2.32.5 packaging==25.0 'yt-d
 PYTHONPATH=app/src/main/python python -m unittest discover -s tests -v
 ```
 
-The suite uses local HTTP fixtures for resume validation and download engines, plus local HTTPS for Cyberdrop-DL library imports. With host FFmpeg and ffprobe installed, it verifies HLS quality selection, separate DASH tracks, and recording controls. For an optional end-to-end PyPI upgrade, start with an earlier gallery-dl version in that virtual environment and enable the live test. This downloads and imports the current release in a temporary directory and checks rollback.
+The suite uses local HTTP fixtures for resume validation and download engines. With host FFmpeg and ffprobe installed, it verifies HLS quality selection, separate DASH tracks, and recording controls. For an optional end-to-end PyPI upgrade, start with an earlier gallery-dl version in that virtual environment and enable the live test. This downloads and imports the current release in a temporary directory and checks rollback.
 
 ```sh
 python -m pip install gallery-dl==1.32.22
@@ -175,13 +170,12 @@ COVE_TEST_PYPI=1 PYTHONPATH=app/src/main/python python -m unittest discover -s t
 - `app/src/main/python/streamlink_bridge.py` resolves streams and records or saves them through Cove’s queue.
 - `app/src/main/python/recording.py` handles local recording recovery and segmented capture.
 - `Library.kt`, `Subscriptions.kt` and the `Backup*.kt` files implement the catalog, background checks and portable backups.
-- `app/src/main/python/cyberdrop_bridge.py` reads media from the standalone provider in `tools/cyberdrop-library.py`.
 - `app/src/main/python/engine.py` controls package selection, verification, activation and rollback.
 - `app/src/main/res/drawable` contains the original vector illustrations and icons.
 
 Cove is provided under GPL-2.0-only. See [LICENSE](LICENSE). gallery-dl is copyright Mike Fährmann and contributors under GPL-2.0-only. Its license is included in the app, and the unmodified Python sources are packaged in the APK under `assets/chaquopy/requirements-common.imy` (ZIP format). Other dependencies retain their respective licenses.
 
-Streamlink is copyright Christopher Rosell and the Streamlink Team under BSD-2-Clause. The license is bundled with Cove. The separate Cyberdrop-DL project uses GPL-3.0-only. Cove’s integration reads library files through a standalone HTTP provider. [Streamlink license](app/src/main/assets/streamlink-LICENSE.txt) · [Cyberdrop-DL license](https://github.com/Cyberdrop-DL/cyberdrop-dl/blob/main/LICENSE)
+Streamlink is copyright Christopher Rosell and the Streamlink Team under BSD-2-Clause. The license is bundled with Cove. [Streamlink license](app/src/main/assets/streamlink-LICENSE.txt)
 
 FFmpeg and ffprobe are bundled executables built from unmodified FFmpeg 8.1.4 source under LGPL-2.1-or-later. The LGPL text is included in the APK. [FFmpeg source](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) · [Build configuration](tools/build-ffmpeg.sh)
 

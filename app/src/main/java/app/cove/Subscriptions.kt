@@ -177,8 +177,10 @@ class Subscriptions(private val app: CoveApp) {
     private fun load(): List<Watch> {
         val array = JSONArray(prefs.getString("list","[]"))
         return (0 until array.length()).mapNotNull { runCatching { Watch.read(array.getJSONObject(it)) }.getOrNull() }
+            .filterNot { it.options.retired }
     }
     internal fun optionsFor(url: String): Options? = prefs.getString("rule:" + Uri.parse(url).host?.lowercase(), null)?.let(Options::read)
+        ?.takeUnless { it.retired }
     internal fun setRule(url: String, options: Options?) {
         prefs.edit().putString("rule:" + Uri.parse(url).host?.lowercase(), options?.json()?.toString()).apply()
     }
@@ -332,7 +334,7 @@ class Maintenance : JobService() {
                             val eligible = retryPrefs.all.keys.mapNotNull { it.toLongOrNull() }.filter {
                                 val item = app.downloads.find(it)
                                 val allowed = item?.phase == Phase.FAILED && item.options.scheduled == 0 &&
-                                    !item.options.isRecording && retryPrefs.getInt(it.toString(),0) <= app.retryCount()
+                                    item.options.canRetry && !item.options.isRecording && retryPrefs.getInt(it.toString(),0) <= app.retryCount()
                                 if (!allowed) retryPrefs.edit().remove(it.toString()).remove("due:$it").apply()
                                 allowed && retryPrefs.getLong("due:$it",0L) <= now
                             }.toSet()

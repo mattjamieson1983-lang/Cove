@@ -15,7 +15,7 @@ internal fun backupState(app: CoveApp): JSONObject {
         .put("wallpaperColors", prefs.getBoolean("wallpaperColors", false))
         .put("retryCount", app.retryCount())
         .put("libraryLimit", prefs.getLong("libraryLimit", 0))
-        .put("defaults", Options.read(prefs.getString("defaults", "{}")!!).portable().json())
+        .put("defaults", Options.readDefaults(prefs.getString("defaults", "{}")!!).portable().json())
         .put("bookmarks", JSONArray(saved.bookmarks.value.map {
             JSONObject().put("url", it.url).put("label", it.label).put("options", it.options.portable().json())
         }))
@@ -37,12 +37,12 @@ private fun JSONObject.records(key: String, max: Int): List<JSONObject> {
 internal fun restoreState(app: CoveApp, state: JSONObject) {
     require(state.getInt("schema") == 1)
     val theme = Appearance.valueOf(state.optString("theme", "System"))
-    val defaults = Options.read(state.getJSONObject("defaults").toString()).portable()
+    val defaults = Options.readDefaults(state.getJSONObject("defaults").toString()).portable()
     fun link(row: JSONObject) = checkNotNull(extractLink(row.getString("url")))
     fun options(row: JSONObject) = Options.read(row.getJSONObject("options").toString()).portable()
     val bookmarks = state.records("bookmarks", 10000).map {
         Bookmark(0, link(it), it.optString("label").take(300), options(it))
-    }
+    }.filterNot { it.options.retired }
     val history = state.records("history", 50000).map {
         val phase = Phase.valueOf(it.getString("phase"))
         Transfer(0, link(it), options(it), it.getLong("created").coerceIn(0, System.currentTimeMillis()),
@@ -52,7 +52,7 @@ internal fun restoreState(app: CoveApp, state: JSONObject) {
     val watches = state.records("subscriptions",60).map {
         Watch.read(it).copy(enabled = false, options = options(it), attempt = 0,
             report = "Restored paused. Check the source before enabling.")
-    }.filterNot { it.url in known }
+    }.filterNot { it.options.retired || it.url in known }
     require(watches.size + app.subscriptions.watches.value.size <= 60)
     app.downloads.restoreHistory(history)
     bookmarks.forEach { app.downloads.bookmark(it.url, it.label, it.options) }

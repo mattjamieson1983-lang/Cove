@@ -303,7 +303,8 @@ private fun MediaDetails(e: LibraryEntry, loader: ImageLoader, close: () -> Unit
                 if (e.imageHash != null) TextButton(similar) { Text("Similar") }
                 TextButton({ context.view(e.uri,e.type) }) { Text("Open in…") }
             }
-            if (e.damaged && meta.optString("engine") != "Android WebView" && extractLink(e.source) != null && !JSONObject(e.settings).optBoolean("recording")) {
+            if (e.damaged && !e.recording && meta.optString("engine") !in setOf("Android WebView", "Cyberdrop-DL") &&
+                extractLink(e.source) != null && Options.read(e.settings).canRetry) {
                 Text("Request a new copy from the original source. Existing files will be kept.")
                 ActionButton("Download again",Icons.Outlined.Download,{
                     DownloadService.enqueue(context, listOf(e.source), Options.read(e.settings)

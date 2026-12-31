@@ -50,7 +50,7 @@ fun History(rows: List<Transfer>, back: () -> Unit, select: (Long) -> Unit,
             Filter.FINISHED -> !it.phase.active
         }
     }.sortedWith(urgentFirst)
-    val failed = rows.count { it.phase == Phase.FAILED && !it.options.isWebSnapshot }
+    val failed = rows.count { it.phase == Phase.FAILED && it.options.canRetry }
     val cancelled = rows.count { it.phase == Phase.CANCELLED }
     Column(Modifier.fillMaxSize()) {
         PageHeader("Downloads", back)
@@ -154,7 +154,7 @@ fun TransferRow(item: Transfer, click: () -> Unit) {
             if (distance < -80.dp.toPx()) open()
             if (distance > 80.dp.toPx()) {
                 val entry = latest
-                if (!entry.options.isWebSnapshot && entry.phase in listOf(Phase.CANCELLED, Phase.FAILED))
+                if (entry.options.canRetry && entry.phase in listOf(Phase.CANCELLED, Phase.FAILED))
                     DownloadService.retry(context, setOf(entry.id))
                 else open()
             }
@@ -209,7 +209,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                 Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, softCorners).padding(16.dp)) {
                     Text(item.statusText(), fontWeight = FontWeight.SemiBold)
                     Text(item.options.summary, fontSize = 14.sp)
-                    Text(item.options.backend.title, fontSize = 14.sp)
+                    Text(if (item.options.retired) "Removed engine" else item.options.backend.title, fontSize = 14.sp)
                     Text(folderLabel(item.options).let { label ->
                         if (item.folders.isNotEmpty()) label.removeSuffix("/site") + "/" + item.folders.joinToString("/")
                         else label
@@ -231,6 +231,8 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
                         ActionButton(if (item.phase == Phase.STOPPING) "Stopping…" else "Cancel download",
                             Icons.Rounded.Close, { downloads.cancel(item.id) }, item.phase != Phase.STOPPING)
                     }
+                } else if (item.options.retired) {
+                    Text("Saved files are still available in Library.")
                 } else if (item.options.isWebSnapshot) {
                     Text("To capture the page again, use Add to library.")
                 } else {

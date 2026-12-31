@@ -28,11 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 @Composable
 fun Settings(
@@ -41,8 +38,6 @@ fun Settings(
 ) {
     val context = LocalContext.current
     var showLicense by rememberSaveable { mutableStateOf(false) }
-    var showProvider by rememberSaveable { mutableStateOf(false) }
-    val providerEndpoint by engine.cyberdropEndpoint.collectAsStateWithLifecycle(engine.cyberdropCredentials().endpoint)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader("Settings", back)
         OptionRow(Icons.Outlined.Backup, "Backup and restore", "Verified ZIP, cloud folders and WebDAV", backup)
@@ -64,8 +59,6 @@ fun Settings(
             "Live streams and recordings") {
             context.view("https://streamlink.github.io/plugins.html")
         }
-        OptionRow(Icons.Outlined.FolderOpen, "Cyberdrop-DL library",
-            providerEndpoint.ifBlank { "Configure a library provider" }) { showProvider = true }
         Spacer(Modifier.height(26.dp))
         SectionTitle("Appearance")
         Spacer(Modifier.height(12.dp))
@@ -90,7 +83,6 @@ fun Settings(
         Spacer(Modifier.height(22.dp))
     }
 
-    if (showProvider) CyberdropProviderDialog(engine) { showProvider = false }
     if (showLicense) {
         AlertDialog(onDismissRequest = { showLicense = false }, title = { Text("Cove " + BuildConfig.VERSION_NAME) },
             text = {
@@ -125,64 +117,6 @@ fun Settings(
                 }
             }, confirmButton = { TextButton({ showLicense = false }) { Text("Close") } })
     }
-}
-
-@Composable
-private fun CyberdropProviderDialog(engine: Engine, close: () -> Unit) {
-    val initial = remember { engine.cyberdropCredentials() }
-    var endpoint by remember { mutableStateOf(initial.endpoint) }
-    var token by remember { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val origin = cyberdropOrigin(endpoint)
-    val canKeepToken = origin == initial.endpoint
-    val accessToken = token.trim().ifEmpty { initial.token.takeIf { canKeepToken }.orEmpty() }
-    val validToken = validCyberdropToken(accessToken)
-    val save = { disconnect: Boolean ->
-        saving = true
-        error = ""
-        scope.launch {
-            try {
-                if (disconnect) engine.clearCyberdropProvider()
-                else if (origin != null) engine.setCyberdropProvider(origin, accessToken)
-                close()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                error = "Couldn’t save library settings. Try again."
-            } finally {
-                saving = false
-            }
-        }
-        Unit
-    }
-
-    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("Cyberdrop-DL library") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Use a library provider that serves your completed Cyberdrop-DL downloads.")
-                OutlinedTextField(endpoint, { endpoint = it.take(512) }, Modifier.fillMaxWidth(),
-                    enabled = !saving, singleLine = true, label = { Text("Provider address") },
-                    placeholder = { Text("https://library.example.com") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    isError = endpoint.isNotBlank() && origin == null,
-                    supportingText = { Text("Use the HTTPS origin of the provider.") })
-                OutlinedTextField(token, { token = it.take(256) }, Modifier.fillMaxWidth(),
-                    enabled = !saving, singleLine = true, label = { Text("Access token") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    isError = token.isNotBlank() && !validToken,
-                    supportingText = { Text(if (canKeepToken) "Leave blank to keep the current token."
-                        else "Enter the 32–256 character token from your provider.") })
-                if (error.isNotEmpty()) Text(error, color = colors.error)
-                if (initial.endpoint.isNotEmpty()) TextButton({ save(true) }, enabled = !saving) {
-                    Text("Remove provider", color = colors.error)
-                }
-            }
-        },
-        confirmButton = { TextButton({ save(false) }, enabled = !saving && origin != null && validToken) { Text("Save") } },
-        dismissButton = { TextButton(close, enabled = !saving) { Text("Cancel") } })
 }
 
 @Composable
@@ -296,7 +230,7 @@ internal fun QualityChoices(streamlink: Boolean, quality: Quality, select: (Qual
 @Composable
 fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = false,
     languages: List<String> = emptyList(), aria2Available: Boolean = false,
-    cyberdropConfigured: Boolean = false, siteUrl: String? = null, save: (Options) -> Unit) {
+    siteUrl: String? = null, save: (Options) -> Unit) {
     val context = LocalContext.current
     val rules = (context.applicationContext as CoveApp).subscriptions
     var siteOnly by rememberSaveable { mutableStateOf(siteUrl != null && rules.optionsFor(siteUrl) != null) }
@@ -332,8 +266,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
         }
     }
     val useStreamlink = backend == Backend.STREAMLINK
-    val useCyberdrop = backend == Backend.CYBERDROP
-    val canSaveComic = backend == Backend.AUTO || backend == Backend.GALLERY || useCyberdrop
+    val canSaveComic = backend == Backend.AUTO || backend == Backend.GALLERY
     val valid = useStreamlink || maximum.isEmpty() || (maximum.toIntOrNull() ?: 0) > 0
     val compatible = media != Media.IMAGES || (backend != Backend.VIDEO && !useStreamlink)
     val useYtDlp = (backend == Backend.AUTO || backend == Backend.VIDEO) && media != Media.IMAGES && !cbz
@@ -363,18 +296,13 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
             Spacer(Modifier.height(22.dp))
             Text("Download engine", fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
-            Choices(listOf(Backend.AUTO, Backend.GALLERY, Backend.VIDEO), backend, { it.title }, chooseBackend)
-            Spacer(Modifier.height(7.dp))
-            Choices(listOf(Backend.STREAMLINK, Backend.CYBERDROP), backend, { it.title }, chooseBackend)
+            Choices(Backend.entries, backend, { it.title }, chooseBackend)
             if (!compatible) {
                 Text("Choose a gallery engine for images.", color = colors.error)
             } else if (backend == Backend.AUTO) {
                 Text("Auto uses yt-dlp when gallery-dl has no extractor for a link.",
                     Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall)
-            }
-            if (useCyberdrop && !cyberdropConfigured) {
-                Text(CYBERDROP_SETUP, Modifier.padding(top = 6.dp), color = colors.onSurfaceVariant)
             }
             if (useYtDlp || useStreamlink) {
                 Spacer(Modifier.height(22.dp))
@@ -470,7 +398,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
                     })
                 if (siteUrl != null) rules.setRule(siteUrl, result.takeIf { siteOnly })
                 save(result)
-            }, valid && compatible && validLanguages && validDuration && validSegment && (!useCyberdrop || cyberdropConfigured))
+            }, valid && compatible && validLanguages && validDuration && validSegment)
             Spacer(Modifier.height(24.dp))
         }
     }

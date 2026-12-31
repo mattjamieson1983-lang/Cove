@@ -137,8 +137,7 @@ private fun AddWatch(app: CoveApp, seed: String, defaults: Options, close: () ->
             segmentSeconds = 0, recordSeconds = 0, stream = null)
     }
     if (configure) {
-        OptionsSheet(settings, { configure = false }, perDownload = true, aria2Available = app.engine.hasAria2,
-            cyberdropConfigured = app.engine.cyberdropCredentials().endpoint.isNotEmpty()) {
+        OptionsSheet(settings, { configure = false }, perDownload = true, aria2Available = app.engine.hasAria2) {
             encoded = it.json().toString(); configure = false
         }
         return

@@ -4,6 +4,8 @@ import android.content.Context
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import java.io.File
+import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,20 +99,60 @@ class DownloadsTest {
         assertFalse(listener.stopRequested())
     }
 
-    @Test fun cyberdropLibrariesUseHttpsAndKeepCollectionFoldersSeparate() {
-        assertEquals("https://library.example.org", cyberdropOrigin(" https://LIBRARY.example.org:443/ "))
-        assertNull(cyberdropOrigin("http://library.example.org"))
-        assertNull(cyberdropOrigin("https://token@library.example.org"))
-        assertNull(cyberdropOrigin("https://library.example.org/v1"))
-        assertFalse(validCyberdropToken("token\r\n" + "a".repeat(32)))
-        val options = Options(backend = Backend.CYBERDROP)
-        val collection = Transfer(1, "https://library.example.org/v1/collections/gallery-5", options)
-        val unrelated = Transfer(2, "https://library.example.org/v1/collections/other", options)
-        assertEquals("Download/Cove/library.example.org/gallery-5/", collection.directory)
-        assertNotEquals(collection.archiveScope, unrelated.archiveScope)
-        assertEquals("Download/Cove/", collection.copy(options = options.copy(bySite = false)).directory)
-        assertEquals("Download/Cove/library.example.org/", collection.copy(
-            url = "https://library.example.org/v1/collections/anything%2Finvalid").directory)
+    @Test fun removedEngineKeepsFilesButNeverRequeuesATransfer() {
+        val app = RuntimeEnvironment.getApplication()
+        val url = "https://library.example.org/lake"
+        val file = SavedFile("content://saved/lake", "lake.jpg", "image/jpeg")
+        val legacy = """{"backend":"CYBERDROP","unmetered":true}"""
+        val (done, pending) = Downloads(app).use { store ->
+            val task = store.add(url, Options())
+            store.saved(task.id, file)
+            store.transition(task.id, Phase.COMPLETE)
+            store.bookmark(url, "Lake", Options())
+            task.id to store.add(url, Options(unmetered = true)).id
+        }
+        app.openOrCreateDatabase("downloads.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("UPDATE transfers SET backend='CYBERDROP',settings=?", arrayOf(legacy))
+            db.execSQL("UPDATE bookmarks SET settings=?", arrayOf(legacy))
+            db.execSQL("UPDATE library SET settings=?", arrayOf(legacy))
+        }
+        Downloads(app).use { store ->
+            assertEquals(Phase.COMPLETE, store.find(done)?.phase)
+            assertEquals(listOf(file), store.files(done))
+            assertFalse(Options.read(store.library.entries.value.single().settings).canRetry)
+            assertEquals(Phase.CANCELLED, store.find(pending)?.phase)
+            assertNull(store.next(unmetered = true))
+            assertTrue(store.bookmarks.value.isEmpty())
+            assertTrue(store.retry(setOf(pending), manual = true).isEmpty())
+        }
+    }
+
+    @Test fun retiredSettingsCannotReactivateThroughRestore() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val url = "https://library.example.org/lake"
+        val legacy = JSONObject().put("backend", "CYBERDROP").put("bySite", false)
+        val watch = Watch(1010, url, SourceKind.PAGE, Options(), 12, false, false, true, 0)
+            .json().put("options", legacy)
+        val row = JSONObject().put("url", url).put("options", legacy).put("phase", "FAILED").put("created", 123L)
+        val state = backupState(app).put("defaults", legacy)
+            .put("subscriptions", JSONArray().put(watch)).put("history", JSONArray().put(row))
+            .put("bookmarks", JSONArray().put(row))
+        restoreState(app, state)
+        val defaults = Options.read(app.preferences().getString("defaults", null)!!)
+        assertEquals(Options(bySite = false), defaults)
+        assertTrue(app.subscriptions.watches.value.isEmpty())
+        assertTrue(app.downloads.bookmarks.value.isEmpty())
+        assertTrue(app.downloads.retry(null).isEmpty())
+        val restored = backupState(app).getJSONArray("history").getJSONObject(0).getJSONObject("options")
+        assertTrue(Options.read(restored.toString()).retired)
+    }
+
+    @Test fun upgradeRemovesTokenAndInterruptedWrites() {
+        val app = RuntimeEnvironment.getApplication()
+        val credentials = listOf("", ".bak", ".new").map { File(app.noBackupFilesDir, "cyberdrop.json" + it) }
+        credentials.forEach { it.writeText("obsolete") }
+        app.clearRetiredCredentials()
+        assertTrue(credentials.none { it.exists() })
     }
 
     @Test fun preservesBatchOptionsAndSavedLinksAfterClearingHistory() {

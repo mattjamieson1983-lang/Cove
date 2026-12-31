@@ -250,6 +250,7 @@ class TransferRunner(private val app: CoveApp) {
     }
 
     private fun perform(item: Transfer, running: () -> Boolean): String {
+        if (item.options.retired) return "This download engine is no longer available."
         val limit = app.downloads.remainingLimit(item)
         if (limit < 0) return ""
         val folder = File(app.cacheDir, "transfer")
@@ -342,7 +343,7 @@ class DownloadService : Service() {
         private const val FINISH_RECORDING = "app.cove.finishRecording"
 
         fun enqueue(context: Context, urls: List<String>, options: Options) {
-            if (urls.isEmpty()) return
+            if (urls.isEmpty() || options.retired) return
             val store = (context.applicationContext as CoveApp).downloads
             start(context, store, store.addBatch(urls, options))
         }

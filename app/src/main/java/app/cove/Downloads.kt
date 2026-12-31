@@ -18,15 +18,23 @@ class CoveApp : Application() {
     val subscriptions by lazy { Subscriptions(this) }
     override fun onCreate() {
         super.onCreate()
+        clearRetiredCredentials()
         Maintenance.schedule(this)
     }
     val engine by lazy { Engine(this) }
     val runner by lazy { TransferRunner(this) }
 }
 
+internal fun Context.clearRetiredCredentials() {
+    // Delete the old provider token, including interrupted AtomicFile writes.
+    val file = File(noBackupFilesDir, "cyberdrop.json")
+    android.util.AtomicFile(file).delete()
+    File(file.path + ".new").delete()
+}
+
 enum class Media(val title: String) { ALL("All media"), IMAGES("Images"), VIDEOS("Videos") }
 enum class Backend(val title: String) {
-    AUTO("Auto"), GALLERY("gallery-dl"), VIDEO("yt-dlp"), STREAMLINK("Streamlink"), CYBERDROP("Cyberdrop-DL")
+    AUTO("Auto"), GALLERY("gallery-dl"), VIDEO("yt-dlp"), STREAMLINK("Streamlink")
 }
 enum class Quality(val title: String) {
     BEST("Best video"), HD("Up to 1080p"), SD("Up to 720p"), AUDIO("Audio only")
@@ -52,10 +60,13 @@ data class Options(
     val stream: StreamChoice? = null, val aria2: Boolean = false,
     val recording: Boolean = false, val recordSeconds: Int = 0, val segmentSeconds: Int = 0,
     val archiveMode: Boolean = false, val deduplicate: Boolean = false,
-    val pattern: String = "", val folderPattern: String = "", val scheduled: Int = 0
+    val pattern: String = "", val folderPattern: String = "", val scheduled: Int = 0,
+    val retired: Boolean = false
 ) {
     val isRecording get() = backend == Backend.STREAMLINK && recording
     val isWebSnapshot get() = scheduled == -1
+    val canRetry get() = !retired && !isWebSnapshot
+    internal val backendKey get() = if (retired) "REMOVED" else backend.name
     val summary get() = (stream?.label ?: when {
         cbz -> "Comic archive"
         backend == Backend.VIDEO || backend == Backend.STREAMLINK -> quality.title
@@ -70,7 +81,8 @@ data class Options(
     } + if (aria2) "  ·  aria2" else ""
 
     fun json() = JSONObject()
-        .put("media", media.name).put("limit", limit).put("bySite", bySite).put("backend", backend.name)
+        .put("media", media.name).put("limit", limit).put("bySite", bySite)
+        .put("backend", backendKey)
         .put("destination", destination).put("quality", quality.name).put("subtitles", subtitles)
         .put("skipExisting", skipExisting).put("unmetered", unmetered)
         .put("cbz", cbz).put("selected", JSONArray(selected.toList())).put("stream", stream?.json())
@@ -81,12 +93,19 @@ data class Options(
         }
 
     companion object {
+        // New links can use Auto. Historical links must never switch engines implicitly.
+        fun readDefaults(encoded: String) = read(encoded).let {
+            if (it.retired) it.copy(retired = false, selected = emptySet(), stream = null) else it
+        }
+
         fun read(encoded: String): Options {
             val data = JSONObject(encoded)
+            val name = data.optString("backend", Backend.AUTO.name)
+            val engine = Backend.entries.find { it.name == name }
             val selected = data.optJSONArray("selected")
             return Options(
                 Media.valueOf(data.optString("media", Media.ALL.name)), data.optInt("limit"),
-                data.optBoolean("bySite", true), Backend.valueOf(data.optString("backend", Backend.AUTO.name)),
+                data.optBoolean("bySite", true), engine ?: Backend.AUTO,
                 data.optString("destination"), Quality.valueOf(data.optString("quality", Quality.BEST.name)),
                 data.optString("subtitles"), data.optBoolean("skipExisting", true),
                 data.optBoolean("unmetered"), data.optBoolean("cbz"),
@@ -99,7 +118,7 @@ data class Options(
                 data.optInt("segmentSeconds").coerceIn(0, MAX_RECORD_MINUTES * 60),
                 data.optBoolean("archiveMode"), data.optBoolean("deduplicate"),
                 data.optString("pattern").take(100), data.optString("folderPattern").take(100),
-                data.optInt("scheduled")
+                data.optInt("scheduled"), retired = engine == null
             )
         }
     }
@@ -130,9 +149,7 @@ data class Transfer(
 ) {
     private val source = URI(url)
     val host = source.host.lowercase().removePrefix("www.")
-    val folders = if (options.bySite) listOfNotNull(host.take(100),
-        if (options.backend == Backend.CYBERDROP) collectionPath.matchEntire(source.rawPath.orEmpty())?.groupValues?.get(1)
-        else null) else emptyList()
+    val folders = if (options.bySite) listOf(host.take(100)) else emptyList()
     val directory = "Download/Cove/" + folders.joinToString("/").takeIf(String::isNotEmpty)?.plus("/").orEmpty()
     val archiveScope = buildString {
         append(options.destination.ifBlank { directory })
@@ -145,8 +162,6 @@ data class Transfer(
     val fraction get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else null
     val status get() = if (phase == Phase.RUNNING && options.isRecording) "Recording" else phase.title
 }
-
-private val collectionPath = Regex("/v1/collections/([A-Za-z0-9_-]{1,64})/?")
 
 data class SavedFile(val uri: String, val name: String, val type: String)
 data class Bookmark(val id: Long, val url: String, val label: String, val options: Options)
@@ -241,6 +256,9 @@ class Downloads(context: Context) : AutoCloseable {
     val bookmarks = savedLinks.asStateFlow()
 
     init {
+        db.execSQL("""UPDATE transfers SET phase='CANCELLED', reason='This download engine is no longer available.'
+            WHERE backend NOT IN (${Backend.entries.joinToString { "'${it.name}'" }})
+            AND phase IN ('QUEUED','RUNNING','FINISHING','STOPPING')""")
         db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Recording interrupted. Retry to recover saved media.'
             WHERE phase='FINISHING' OR (phase='RUNNING' AND settings LIKE '%"recording":true%')""")
         db.execSQL("""UPDATE transfers SET phase='FAILED', reason='Interrupted. Retry to continue.'
@@ -254,15 +272,16 @@ class Downloads(context: Context) : AutoCloseable {
             buildList {
                 while (c.moveToNext()) add(Transfer(
                     c.getLong(0), c.getString(1),
-                    c.getString(11)?.let(Options::read) ?: Options(Media.valueOf(c.getString(3)), c.getInt(4), c.getInt(5) != 0,
-                        Backend.valueOf(c.getString(10))),
+                    c.getString(11)?.let(Options::read) ?: Options.read(JSONObject()
+                        .put("media", c.getString(3)).put("limit", c.getInt(4))
+                        .put("bySite", c.getInt(5) != 0).put("backend", c.getString(10)).toString()),
                     c.getLong(2), Phase.valueOf(c.getString(6)), c.getString(7),
                     c.getInt(8), c.getString(9).orEmpty(), skipped = c.getInt(12)
                 ))
             }
         }
         refreshBookmarks()
-        val retained = rows.value.filter { it.phase != Phase.COMPLETE }.mapTo(hashSetOf()) { it.id.toString() }
+        val retained = rows.value.filter { it.phase != Phase.COMPLETE && !it.options.retired }.mapTo(hashSetOf()) { it.id.toString() }
         partials.listFiles()?.filter { it.name !in retained }?.forEach { it.deleteRecursively() }
     }
 
@@ -271,6 +290,7 @@ class Downloads(context: Context) : AutoCloseable {
     fun add(url: String, options: Options): Transfer = addBatch(listOf(url), options).single()
 
     @Synchronized fun addBatch(urls: List<String>, options: Options): List<Transfer> {
+        require(!options.retired)
         val entries = transaction { urls.map { insert(it, options) } }
         rows.value = entries.asReversed() + rows.value
         return entries
@@ -284,7 +304,7 @@ class Downloads(context: Context) : AutoCloseable {
             put("media", options.media.name)
             put("maximum", options.limit)
             put("bySite", options.bySite)
-            put("backend", options.backend.name)
+            put("backend", options.backendKey)
             put("settings", options.json().toString())
             put("unmetered", if (options.unmetered) 1 else 0)
             put("phase", Phase.QUEUED.name)
@@ -329,7 +349,7 @@ class Downloads(context: Context) : AutoCloseable {
 
     @Synchronized fun retry(ids: Set<Long>?, manual: Boolean = false): List<Transfer> {
         val pending = rows.value.filter {
-            if (it.options.isWebSnapshot) return@filter false
+            if (!it.options.canRetry) return@filter false
             if (ids == null) it.phase == Phase.FAILED
             else it.id in ids && (it.phase == Phase.FAILED || it.phase == Phase.CANCELLED)
         }
@@ -459,8 +479,10 @@ class Downloads(context: Context) : AutoCloseable {
     private fun refreshBookmarks() {
         savedLinks.value = db.rawQuery("SELECT id,url,label,settings FROM bookmarks ORDER BY id DESC", null)
             .use { cursor -> buildList {
-                while (cursor.moveToNext()) add(Bookmark(cursor.getLong(0), cursor.getString(1),
-                    cursor.getString(2), Options.read(cursor.getString(3))))
+                while (cursor.moveToNext()) {
+                    val options = Options.read(cursor.getString(3))
+                    if (!options.retired) add(Bookmark(cursor.getLong(0), cursor.getString(1), cursor.getString(2), options))
+                }
             } }
     }
 

@@ -29,7 +29,7 @@ class BackupStorageTest {
         ShadowStatFs.registerStats(app.cacheDir, 900_000, 800_000, 800_000)
         val source = ByteArrayOutputStream()
         val metadata = JSONObject().put("name", "lake.jpg").put("title", "Lake").put("creator", "Jane")
-            .put("source", "https://library.example/v1/collections/lake?token=redact")
+            .put("source", "https://library.example/photos/lake?token=redact")
             .put("uri", "file:///never-used")
         val sha = fingerprint(bytes.inputStream()).first
         BackupArchive("").write(source, listOf(BackupItem(metadata, bytes.size.toLong(), sha) { bytes.inputStream() }))
@@ -48,7 +48,7 @@ class BackupStorageTest {
         val row = app.library.entries.value.single()
         assertEquals("Lake", row.title)
         assertEquals("Jane", row.creator)
-        assertEquals("https://library.example/v1/collections/lake", row.source)
+        assertEquals("https://library.example/photos/lake", row.source)
         assertEquals(output.toString(), row.uri)
         assertEquals("Verified", row.health)
         assertArrayEquals(bytes, out.toByteArray())

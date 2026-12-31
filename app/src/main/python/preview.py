@@ -175,8 +175,7 @@ def _video(url, control, ffmpeg, settings):
             return {"error": "Couldn’t load a video preview. Check the link or update yt-dlp."}
 
 
-def inspect(modules, url, backend, media, control, ffmpeg, settings="{}",
-            cyberdrop_endpoint="", cyberdrop_token=""):
+def inspect(modules, url, backend, media, control, ffmpeg, settings="{}"):
     if not _http_url(url):
         return json.dumps({"error": "Enter a valid HTTP or HTTPS link."})
     try:
@@ -187,10 +186,6 @@ def inspect(modules, url, backend, media, control, ffmpeg, settings="{}",
                 import streamlink_bridge
 
                 return json.dumps(streamlink_bridge.inspect(url, control, ffmpeg, json.loads(settings)))
-        if backend == "CYBERDROP":
-            import cyberdrop_bridge
-
-            return json.dumps(cyberdrop_bridge.preview(url, media, control, cyberdrop_endpoint, cyberdrop_token))
         with engine.session_lock:
             if control.cancelled():
                 return "{}"
@@ -208,6 +203,5 @@ def inspect(modules, url, backend, media, control, ffmpeg, settings="{}",
     except _Finished:
         return "{}"
     except Exception:
-        if backend != "CYBERDROP":
-            logging.getLogger(__name__).debug("Could not preview the media", exc_info=True)
+        logging.getLogger(__name__).debug("Could not preview the media", exc_info=True)
         return json.dumps({"error": "Couldn’t preview this link. Check your connection and engine version."})

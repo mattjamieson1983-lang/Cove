@@ -353,8 +353,7 @@ def _http_url(url):
 
 
 def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmpeg="",
-             settings="{}", partials="", aria2="", aria2_cache="",
-             cyberdrop_endpoint="", cyberdrop_token=""):
+             settings="{}", partials="", aria2="", aria2_cache=""):
     if not _http_url(url):
         return "Enter a valid HTTP or HTTPS gallery link."
     settings = json.loads(settings)
@@ -368,13 +367,6 @@ def download(modules, folder, url, media, limit, target, backend="GALLERY", ffmp
                 import streamlink_bridge
 
                 return streamlink_bridge.download(url, out, ffmpeg)
-        if backend == "CYBERDROP":
-            import cyberdrop_bridge
-
-            if comic:
-                return _comic_download(url, out, lambda: cyberdrop_bridge.download(
-                    url, out, cyberdrop_endpoint, cyberdrop_token))
-            return cyberdrop_bridge.download(url, out, cyberdrop_endpoint, cyberdrop_token)
         with engine.session_lock:
             out.poll()
             if backend == "VIDEO" or engine.has_update(video_dir, engine.VIDEO):

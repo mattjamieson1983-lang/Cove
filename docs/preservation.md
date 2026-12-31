@@ -108,7 +108,6 @@ To opt into automatic recovery, enable **Repair from the last snapshot** before 
 | --- | --- |
 | Media3 and Coil | Built-in playback, image previews and animated GIFs. Codec support varies by device. |
 | NewPipe | Share a plain media link to Cove using Android’s share menu. Cove resolves the link through its own engines. |
-| Cyberdrop-DL | Import completed collections from a [separate HTTPS provider](cyberdrop-library.md). |
 | rclone, Syncthing and NAS software | Choose a local folder synchronized by another tool, a compatible Android document provider or an HTTPS WebDAV directory. |
 | ArchiveBox and SingleFile | Link local HTML or MHTML files from other tools. Cove captures its own static pages with Android WebView. |
 | ExifTool and MediaInfo | Use these externally for deeper inspection. Cove reads selected fields through AndroidX ExifInterface and Android’s media APIs. |
