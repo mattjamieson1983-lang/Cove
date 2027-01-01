@@ -71,6 +71,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var snapshot by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf(emptyList<SnapshotChoice>()) }
     var zipCatalog by remember { mutableStateOf<FullZipCatalog?>(null) }
+    var audit by remember(mode,remote,tree,endpoint,username,snapshot) { mutableStateOf<SnapshotAudit?>(null) }
+    var showAudit by remember { mutableStateOf(false) }
     var coverage by remember { mutableStateOf<SnapshotCoverage?>(null) }
     var storage by remember { mutableStateOf<StorageReview?>(null) }
     var remoteName by remember { mutableStateOf(prefs.getString("lastRemote", "").orEmpty()) }
@@ -105,6 +107,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     fun launch(action: String, document: Uri? = null, selection: List<SnapshotChoice> = emptyList(),
         reviewed: SyncPlan? = null, archive: FullZipCatalog? = null) {
         if (work != null) return
+        audit = null
+        showAudit = false
         status = "Preparing…"
         failed = false
         work = scope.launch {
@@ -187,8 +191,13 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             "ZIP verified · $count · $size" + if (summary.includesState) " · App data included" else ""
                         }
                         "verify" -> {
-                            val count = BackupJobs.verify(app, settings, snapshot.trim(), active, update)
-                            if (count == 1) "Snapshot verified · 1 unique media file" else "Snapshot verified · $count unique media files"
+                            val report = BackupJobs.verify(app, settings, snapshot.trim(), active, update)
+                            withContext(Dispatchers.Main) {
+                                audit = report
+                                failed = report.issues.isNotEmpty()
+                                showAudit = failed
+                            }
+                            ""
                         }
                         "repair" -> BackupJobs.repair(app, settings, snapshot.trim(), active, update)
                         "restore" -> BackupJobs.restore(app, settings, document,
@@ -246,10 +255,14 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
 
     Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageHeader("Backups", leave)
-        if (status.isNotEmpty()) {
+        val currentStatus = audit?.summary ?: status
+        if (currentStatus.isNotEmpty()) {
             Surface(shape = softCorners, color = if (failed) colors.errorContainer else colors.secondaryContainer) {
-                Text(status, Modifier.fillMaxWidth().padding(16.dp))
+                Text(currentStatus, Modifier.fillMaxWidth().padding(16.dp))
             }
+        }
+        if (work == null && audit != null) TextButton({ showAudit = true }) {
+            Text("View verification report")
         }
         if (work != null) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -387,6 +400,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Spacer(Modifier.height(20.dp))
     }
 
+    if (work == null && showAudit) audit?.let { result ->
+        SnapshotAuditDialog(app,result) { showAudit = false }
+    }
     if (work == null) coverage?.let { result -> SnapshotCoverageDialog(result) { coverage = null } }
     if (work == null) storage?.let { result -> StorageReviewDialog(result) { storage = null } }
     if (work == null) plan?.let { reviewed ->

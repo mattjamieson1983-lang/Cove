@@ -178,12 +178,29 @@ Choose the backup mode, destination and encryption settings. **Enable daily chec
 
 To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
 
+## Review snapshot verification results
+
+Choose **Settings → Backup and restore → Incremental**, select a snapshot and tap **Verify snapshot**. Cove reads the media ZIPs, so verification of a remote folder can use significant data. The report opens automatically when it finds issues. After a successful check, tap **View verification report** to see the results.
+
+<img src="screenshots/snapshot-audit.png" width="34%" alt="Snapshot verification report showing missing and failed backup files">
+
+- **Verified** means the media matched its original SHA-256 and size. When a checksum for the whole ZIP is available, Cove checks it too.
+- **Missing ZIP** means the provider could not find that object. **Couldn’t open ZIP** means Cove could not establish a readable connection to it. Check folder access and availability.
+- **Verification failed** means a ZIP opened but could not be read and verified completely. Retry with a reliable connection before concluding a file is damaged.
+- **Skipped after connection failure** means a network failure prevented the remaining checks. Reconnect and run verification again.
+
+The summary counts unique ZIPs. The list includes every file that depends on each ZIP. Search by file name, media ZIP or the beginning of a recorded SHA-256. Turn off **Needs attention** to show successful checks too. If the index itself cannot be read, check the passphrase and folder. Cove cannot produce a reliable file list without opening the index.
+
+**Export CSV** saves the complete report, including rows hidden by a filter. The file contains snapshot and media ZIP names, expected byte counts, original SHA-256 values, results and the UTC completion time. Keep it private. Verification leaves the backup and library unchanged.
+
 ## Verify backup media on a schedule
 
 1. Choose **Settings → Backup and restore → Incremental** and configure the folder or WebDAV directory, credentials and archive passphrase.
 2. Turn on **Verify backup media daily**. Select **Enable daily checks**, or replace your existing schedule. Check the other options before you confirm. Schedules created in earlier versions keep their original behavior until you replace them.
 3. Check the daily backup result on the Backups screen. A scheduled run reads up to 16 unique media ZIPs in the current full-library snapshot, aiming for 256 MiB. A larger ZIP can run by itself and exceed that allowance. An automatic check requires charging and an unmetered connection. A manual retry can use your current connection.
 4. When a read succeeds, Cove saves its place and moves to the next media ZIP. An interruption leaves the first unfinished file for a later run. At the end of the list the next run starts from the beginning. New snapshots can change the list and its order. The reported position describes the current snapshot.
+
+<img src="screenshots/daily-verification.png" width="34%" alt="Daily backup result after checking two media ZIPs on Android 10">
 
 The check uses the same verification as **Verify snapshot**. It validates the original media checksum and, where recorded, the entire ZIP checksum. A failure stops the batch. Restore access or inspect the affected backup, then use **Retry daily backup**. Turn on **Failure alerts** for a notification. To check every file in one pass, choose **Verify snapshot** manually.
 

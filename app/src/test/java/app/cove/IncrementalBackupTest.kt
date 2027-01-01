@@ -132,6 +132,103 @@ class IncrementalBackupTest {
         assertThrows(IllegalArgumentException::class.java) { vault.verifyBatch(batch,null) {} }
     }
 
+    @Test fun auditListsEachFileAndChecksSharedObjectsOnceAfterMultipleFailures() {
+        val good = item("good.jpg","good")
+        val bad = item("bad.jpg","changed")
+        val absent = item("missing.jpg","missing")
+        val unreadable = item("private.jpg","denied")
+        val copy = item("copy.jpg","changed")
+        val name = vault.save(listOf(bad,absent,unreadable,copy,good),null,null).name
+        val ids = folder.objects()
+        val previous = folder.storage.getValue(ids[0])
+        folder.storage[ids[0]] = previous.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        folder.storage.remove(ids[1])
+        val visited = mutableListOf<String>()
+        val guarded = object : BackupFolder by folder {
+            override fun put(name: String, write: (OutputStream) -> Unit) = error("Read only")
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                if (blobName.matches(name)) visited.add(name)
+                if (name == ids[2]) throw SecurityException("private account info")
+                folder.read(name,consume)
+            }
+        }
+        val report = IncrementalBackup(guarded,secret,{true}) {}.audit(name)
+        assertEquals(ids,visited)
+        assertEquals(4,report.unique)
+        assertEquals(3,report.affected)
+        assertEquals(4,report.issues.size)
+        assertEquals(0,report.skipped)
+        assertEquals(listOf("FAILED","MISSING","UNREADABLE","FAILED","VERIFIED"),report.entries.map { it.result.name })
+        assertEquals("copy.jpg",report.issues.last().name)
+        val output = ByteArrayOutputStream()
+        writeAuditCsv(output,report) { true }
+        val csv = output.toString("UTF-8")
+        assertTrue(csv.contains("missing.jpg"))
+        assertTrue(csv.contains(ids[0]))
+        assertFalse(csv.contains("private account info"))
+        assertFalse(csv.contains(secret))
+        assertEquals(6,csv.trim().lines().size)
+    }
+
+    @Test fun auditDistinguishesDisconnectionAndCancellationAndRejectsAChangedIndex() {
+        val name = vault.save(List(3) { item("$it.png","body-$it") },null,null).name
+        val down = object : BackupFolder by folder {
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                if (blobName.matches(name)) throw java.net.UnknownHostException()
+                folder.read(name,consume)
+            }
+        }
+        val report = IncrementalBackup(down,secret,{true}) {}.audit(name)
+        assertEquals(2,report.skipped)
+        assertEquals(3,report.issues.size)
+        assertFalse(report.summary.startsWith("Snapshot verified"))
+        assertThrows(InterruptedIOException::class.java) { IncrementalBackup(folder,secret,{false}) {}.audit(name) }
+        assertThrows(InterruptedIOException::class.java) { writeAuditCsv(ByteArrayOutputStream(),report) { false } }
+        val complete = vault.audit(name)
+        assertTrue(complete.issues.isEmpty())
+        assertEquals(3,complete.unique)
+        folder.storage[name] = byteArrayOf(0,1,2)
+        assertThrows(Exception::class.java) { vault.audit(name) }
+    }
+
+    @Test fun auditCsvEscapesNamesAndLeavesOutOtherMetadata() {
+        val bad = item("=SUM(1,2).jpg","picture")
+        bad.metadata.put("source","https://example.org/secret")
+        bad.metadata.put("creator","hiddenName")
+        val name = vault.save(listOf(bad),null,null).name
+        val report = vault.audit(name)
+        val output = ByteArrayOutputStream()
+        writeAuditCsv(output,report) { true }
+        val csv = output.toString("UTF-8")
+        assertTrue(csv.contains("\"'=SUM(1,2).jpg\""))
+        assertFalse(csv.contains("example.org"))
+        assertFalse(csv.contains("hiddenName"))
+    }
+
+    @Test fun auditStopsAfterTimeoutAndPropagatesInterruptedReads() {
+        val name = vault.save(List(3) { item("photo-$it.jpg","data-$it") },null,null).name
+        var reads = 0
+        var timeout = true
+        val interrupted = object : BackupFolder by folder {
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                if (blobName.matches(name)) {
+                    reads++
+                    if (timeout) throw java.net.SocketTimeoutException()
+                    throw InterruptedIOException()
+                }
+                folder.read(name,consume)
+            }
+        }
+        val reader = IncrementalBackup(interrupted,secret,{ true }) {}
+        val report = reader.audit(name)
+        assertEquals(1,reads)
+        assertEquals(2,report.skipped)
+        assertEquals(AuditResult.UNREADABLE,report.entries.first().result)
+        timeout = false
+        assertThrows(InterruptedIOException::class.java) { reader.audit(name) }
+        assertEquals(2,reads)
+    }
+
     @Test fun compareRecordedFilesWithoutReadingOrWritingMedia() {
         val a = item("a.jpg","aa")
         val b = item("b.jpg","bb")

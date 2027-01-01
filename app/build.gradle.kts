@@ -18,8 +18,8 @@ android {
         applicationId = "app.cove.gallery"
         minSdk = 29
         targetSdk = 37
-        versionCode = 17
-        versionName = "2.9.0"
+        versionCode = 18
+        versionName = "2.10.0"
         buildConfigField("String", "FFMPEG_VERSION", "\"8.1.4\"")
         buildConfigField("String", "STREAMLINK_VERSION", "\"$streamlinkVersion\"")
         ndk {
@@ -90,7 +90,7 @@ dependencies {
     implementation("net.lingala.zip4j:zip4j:2.12.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("org.robolectric:robolectric:4.19")
 }
 
 tasks.withType<Test>().configureEach {

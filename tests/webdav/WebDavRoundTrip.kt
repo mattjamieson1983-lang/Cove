@@ -90,6 +90,9 @@ class WebDavRoundTrip {
         assertEquals(1,peerVault.verify(one))
 
         val prefs = app.backupPreferences
+        val auditReport = peerVault.audit(full)
+        assertEquals(2,auditReport.entries.size)
+        assertEquals(0,auditReport.issues.size)
         val partial = peerVault.verifyBatch(full,null,maxObjects=1) { cursor ->
             prefs.commitChecked { putString(MEDIA_CURSOR,cursor) }
         }

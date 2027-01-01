@@ -413,7 +413,7 @@ object BackupJobs {
 
     internal fun verify(app: CoveApp, settings: BackupSettings, snapshot: String,
         active: () -> Boolean, status: (String) -> Unit) = exclusive {
-        IncrementalBackup(settings.folder(app), settings.password, active, status).verify(snapshot)
+        IncrementalBackup(settings.folder(app), settings.password, active, status).audit(snapshot)
     }
 
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {

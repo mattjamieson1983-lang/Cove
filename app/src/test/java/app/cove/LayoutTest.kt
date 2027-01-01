@@ -203,6 +203,26 @@ class LayoutTest {
         })
     }
 
+    @Test fun verificationReport() = renderAudit(392,1f,"snapshot-audit")
+
+    @Test @Config(qualifiers = "w320dp-h844dp-xxhdpi")
+    fun compactVerificationReport() = renderAudit(320,1.7f,"snapshot-audit-large-text")
+
+    private fun renderAudit(width: Int, scale: Float, screenshot: String) {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val results = listOf(AuditResult.VERIFIED,AuditResult.MISSING,AuditResult.FAILED,AuditResult.VERIFIED)
+        val rows = listOf("River.jpg","Valley.mp4","Lake.png","Island.png").mapIndexed { n, name ->
+            AuditFile(n,name,"cove-media-" + n.toString().repeat(32) + ".zip",1234567L,"f".repeat(64),results[n])
+        }
+        val report = SnapshotAudit("cove-snapshot-20261231-153028-760fa9c2.zip",0L,rows,4)
+        render(width,844,screenshot, content = {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,scale)) {
+                AuditContents(app,report,false,false,{},{})
+            }
+        })
+    }
+
     @Test fun coverageScreen() = renderCoverage(392,1f,"snapshot-coverage")
 
     @Test @Config(qualifiers = "w320dp-h844dp-xxhdpi")

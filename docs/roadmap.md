@@ -6,6 +6,7 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 | Release | What you can do |
 | --- | --- |
+| [2.10](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.10.0) | [Find affected files](preservation.md#review-snapshot-verification-results) after a backup check and export the report. |
 | [2.9](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.9.0) | [Check stored media daily](preservation.md#verify-backup-media-on-a-schedule) in resumable batches as part of scheduled incremental backups. |
 | [2.8](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.8.0) | [Compare a snapshot with your library](preservation.md#compare-a-snapshot-with-your-library) to find gaps and repair candidates without reading media. |
 | [2.7](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.7.0) | [Link files from Archive mode](preservation.md#link-a-verified-archive) with verified content and source details. |
@@ -19,7 +20,6 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 ## Next priorities
 
-- **Recovery reports.** Identify every unreadable or damaged object in a snapshot in one pass and offer a portable report.
 - **Backup repair.** Rebuild damaged backup copies from verified local originals while retaining earlier snapshots.
 
 These priorities can change as testing and user feedback reveal gaps. [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues) with your Cove version, Android version and storage provider. Leave out private URLs, passwords and backup contents.

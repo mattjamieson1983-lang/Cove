@@ -12,7 +12,7 @@ internal enum class ReportFormat(val label: String, val mime: String, val extens
 private val csvControlCharacters = Regex("""[\p{Cc}]+""")
 
 /** CSV quote escaping alone doesn't prevent a spreadsheet from interpreting a file name as a formula. */
-private fun csvValue(raw: String): String {
+internal fun csvValue(raw: String): String {
     val value = raw.replace(csvControlCharacters, " ")
     val start = value.dropWhile { it.isWhitespace() || it == '\uFEFF' }.firstOrNull()
     val safe = if (start != null && start in "=+-@＝＋－＠") "'$value" else value

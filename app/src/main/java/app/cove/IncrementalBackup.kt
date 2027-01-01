@@ -169,6 +169,57 @@ internal class IncrementalBackup(
         return BatchCheck(count,start + count,objects.size)
     }
 
+    /** Read every distinct object once. Keep a result for every file name sharing that copy. */
+    fun audit(name: String): SnapshotAudit {
+        require(snapshotName.matches(name))
+        val files = index(name).first
+        val unique = linkedMapOf<String,SnapshotFile>()
+        for (file in files) {
+            checkActive()
+            val previous = unique.put(file.blob.name,file)
+            if (previous != null && (previous.blob != file.blob || previous.sha != file.sha || previous.size != file.size))
+                throw BackupIssue("Inconsistent backup records. Check another snapshot.")
+        }
+        val results = mutableMapOf<String,AuditResult>()
+        var offline = false
+        unique.values.forEachIndexed { position, file ->
+            checkActive()
+            val id = file.blob.name
+            if (offline) results[id] = AuditResult.SKIPPED else {
+                status("Checking media ZIP ${position + 1} of ${unique.size}")
+                var opened = false
+                val result = try {
+                    readObject(file,{ _,_,_ -> VerificationSink }) { opened = true }
+                    AuditResult.VERIFIED
+                } catch (failure: Exception) {
+                    checkActive()
+                    when (failure) {
+                        is java.util.concurrent.CancellationException -> throw failure
+                        is java.net.SocketTimeoutException, is java.net.UnknownHostException, is java.net.ConnectException,
+                        is java.net.NoRouteToHostException, is javax.net.ssl.SSLException -> {
+                            offline = true
+                            if (opened) AuditResult.FAILED else AuditResult.UNREADABLE
+                        }
+                        is InterruptedIOException -> throw failure
+                        else -> when {
+                            opened -> AuditResult.FAILED
+                            runCatching { folder.size(id) == null }.getOrDefault(false) -> AuditResult.MISSING
+                            else -> AuditResult.UNREADABLE
+                        }
+                    }
+                }
+                results[id] = result
+            }
+        }
+        val rows = files.mapIndexed { position, file ->
+            checkActive()
+            val id = file.blob.name
+            AuditFile(position,file.meta.getString("name"),id,file.size,file.sha,results.getValue(id))
+        }
+        checkActive()
+        return SnapshotAudit(name, System.currentTimeMillis(),rows,unique.size)
+    }
+
     fun verify(name: String): Int {
         val items = index(name).first
         val distinct = items.distinctBy { Triple(it.blob, it.size, it.sha) }
@@ -286,20 +337,26 @@ internal class IncrementalBackup(
         needed.forEachIndexed { i, item ->
             checkActive()
             status("Reading object ${i+1} of ${needed.size}")
-            var found = false
-            folder.read(item.blob.name) { input ->
-                // Include ZIP headers and directory bytes in the same pass as the payload check.
-                val digest = item.blob.zipSha256?.let { MessageDigest.getInstance("SHA-256") }
-                val source = if (digest == null) input else DigestInputStream(input, digest)
-                val unexpected = bag.read(source) { _, length, sha ->
-                    require(!found && sha == item.sha && length == item.size)
-                    found = true
-                    create(item.meta, length, sha)
-                }
-                require(found && unexpected == null)
-                if (digest != null && digest.hexDigest() != item.blob.zipSha256)
-                    throw BackupIssue("A media ZIP changed after upload. Check another backup copy.")
+            readObject(item,create)
+        }
+    }
+
+    private fun readObject(item: SnapshotFile, create: (JSONObject, Long, String) -> OutputStream,
+        onOpen: () -> Unit = {}) {
+        var found = false
+        folder.read(item.blob.name) { input ->
+            onOpen()
+            // Include ZIP headers and directory bytes in the same pass as the payload check.
+            val digest = item.blob.zipSha256?.let { MessageDigest.getInstance("SHA-256") }
+            val source = if (digest == null) input else DigestInputStream(input, digest)
+            val unexpected = bag.read(source) { _, length, sha ->
+                require(!found && sha == item.sha && length == item.size)
+                found = true
+                create(item.meta, length, sha)
             }
+            require(found && unexpected == null)
+            if (digest != null && digest.hexDigest() != item.blob.zipSha256)
+                throw BackupIssue("A media ZIP changed after upload. Check another backup copy.")
         }
     }
 }
