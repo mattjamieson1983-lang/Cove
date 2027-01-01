@@ -13,7 +13,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class CoveApp : Application() {
-    val downloads by lazy { Downloads(this) }
+    private val downloadStore = lazy { Downloads(this) }
+    val downloads by downloadStore
     val library get() = downloads.library
     val subscriptions by lazy { Subscriptions(this) }
     override fun onCreate() {
@@ -23,6 +24,12 @@ class CoveApp : Application() {
     }
     val engine by lazy { Engine(this) }
     val runner by lazy { TransferRunner(this) }
+
+    // Hosted Android runtimes can tear down an Application without ending the process.
+    override fun onTerminate() {
+        if (downloadStore.isInitialized()) downloads.close()
+        super.onTerminate()
+    }
 }
 
 internal fun Context.clearRetiredCredentials() {

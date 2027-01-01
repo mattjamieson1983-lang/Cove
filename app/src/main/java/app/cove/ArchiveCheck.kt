@@ -6,7 +6,8 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 
 internal data class ArchiveFinding(val path: String, val result: String)
-internal data class ArchiveCheck(val verified: Int, val bytes: Long, val issues: List<ArchiveFinding>) {
+internal data class ArchiveCheck(val verified: Int, val bytes: Long, val issues: List<ArchiveFinding>,
+    val archive: VerifiedArchive? = null) {
     val extras = issues.count { it.result == "Unlisted" }
     val failed = issues.size - extras
 }
@@ -61,6 +62,7 @@ internal fun Context.checkArchiveFolder(files: Sequence<FolderFile>, active: () 
     val manifests = manifestNames.mapNotNull { listed.remove(it) }
     if (manifests.size != 1) throw BackupIssue("Choose one archive folder containing a single SHA256SUMS file.")
     val expected = openBackup(manifests.single().uri).use { readChecksums(it,active) }
+    val verifiedFiles = mutableMapOf<String,VerifiedArchiveFile>()
     var bytes = 0L
     var good = 0
     val issues = mutableListOf<ArchiveFinding>()
@@ -84,9 +86,12 @@ internal fun Context.checkArchiveFolder(files: Sequence<FolderFile>, active: () 
         if (actual.first == hash) {
             good++
             bytes = Math.addExact(bytes,actual.second)
+            if ("metadata.json" in expected) verifiedFiles[path] = VerifiedArchiveFile(file,hash,actual.second)
         } else issues.add(ArchiveFinding(path,"Changed"))
     }
     ensureRunning(active)
     listed.keys.forEach { issues.add(ArchiveFinding(it,"Unlisted")) }
-    return ArchiveCheck(good,bytes,issues)
+    val archive = if (good == expected.size && "metadata.json" in verifiedFiles)
+        VerifiedArchive(manifests.single(),verifiedFiles) else null
+    return ArchiveCheck(good,bytes,issues,archive)
 }

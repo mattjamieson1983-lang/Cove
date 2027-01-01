@@ -301,7 +301,6 @@ class LayoutTest {
             verify(bitmap)
             writeScreenshot(bitmap, name)
             bitmap.recycle()
-            (activity.application as CoveApp).downloads.close()
         }
     }
 
