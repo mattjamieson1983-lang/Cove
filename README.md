@@ -8,7 +8,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 
 **Android 10+ · ARM64 and x86-64**
 
-[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.5.0/Cove-2.5.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.5.0/Cove-2.5.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.6.0/Cove-2.6.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.6.0/Cove-2.6.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
@@ -22,13 +22,13 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 2. **Organize and verify.** Open **Library** to search by title, creator, tag or date. Long-press to select files. Choose **Verify all** to find changed, missing or inaccessible copies. Tap the chart icon for **Library health**, storage by type and recent activity. Clearing the queue keeps your library.
 3. **Watch for changes.** Open **Sources** to follow a gallery, playlist or RSS/Atom feed, or to schedule a recording. Review recent listing changes and optionally keep new copies of edited items.
 4. **Keep a second copy.** Open **Settings → Backup and restore**. Use **Full ZIP** for a portable copy or **Incremental** to reuse media in an Android folder or on a WebDAV server. Each new upload is verified. Set a passphrase to encrypt the backup and optionally include app data.
-5. **Recover files.** Search an incremental snapshot with **Choose files to restore** and check the total size before saving copies. Use **Repair from snapshot** to recover exact matches for missing or changed files. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
+5. **Recover files.** Search a full ZIP or incremental snapshot with **Choose files to restore** and check the total size before saving copies. Use **Repair from snapshot** to recover exact matches for missing or changed files. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
 6. **Sync between devices.** In **Backup and restore → Sync**, use the same dedicated folder and passphrase on each device. Review what will move in each direction, then sync once or turn on daily sync. Files with different contents are kept separately.
 7. **Find moved files.** Choose **Library → + → Scan a folder** to reconnect missing entries by their original size and SHA-256 value. Review new files before linking them. Export a CSV or JSON file report from **Library health**.
 8. **Investigate changes.** Open a file’s history to see previous checks, repairs and recorded differences. Choose **Library health → Verify archive folder** to include sidecars in an archive check. Turn on optional **Failure alerts** in **Backup and restore** to catch scheduled backup or sync failures.
 9. **Review storage.** Compare duplicate groups in **Library health**. In **Backup and restore**, review media ZIPs against all visible snapshot and sync records without changing any files.
 
-[Preservation guide](docs/preservation.md) · [Storage review](docs/preservation.md#review-storage) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.5.0)
+[Preservation guide](docs/preservation.md) · [Storage review](docs/preservation.md#review-storage) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.6.0)
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="31%" alt="Library health showing verification, storage, weekly additions and top sources">
@@ -126,13 +126,17 @@ The Cove APK includes **FFmpeg and ffprobe**. Tap **Settings → FFmpeg** to che
 
 ## Data and permissions
 
+On Android 17 and newer, tap **Settings → Local network access** to allow connections to media servers or WebDAV on your home network. You can also find the control in WebDAV settings. Public internet downloads work without this grant.
+
+Cove excludes app-private files from Android’s automatic cloud backup and device-transfer rules. To move your collection to a new phone, create a [verified backup](docs/preservation.md#back-up-and-restore) or set up [two-way sync](docs/preservation.md#two-way-media-sync). Keep a separate copy of your passphrase.
+
 Cove stores URLs, subscriptions, settings, file references, duplicate records and metadata in app-private storage. Treat source URLs, archives and snapshots as sensitive. Archive manifests omit URL queries and fragments, but media, web pages, descriptions and file names can still contain private information. Encrypted app-data backups can contain full URLs.
 
 Cove uses MediaStore or folders you grant through Android’s picker. Unfinished recordings and eligible partial downloads stay in private storage for recovery. Cove reads the clipboard when you tap Paste or Download clipboard link. Network access covers selected sources, updates, web captures and configured providers. Android can resume scheduled jobs after reboot. There is no analytics service.
 
 ## Build
 
-Install JDK 17, Python 3.12, Android SDK platform 35, platform-tools and build-tools 35.0.0. Set `ANDROID_HOME` or create `local.properties` with `sdk.dir`. Use Android Studio to open this folder, or run the Gradle wrapper. The initial build needs repository and Python package access.
+Install JDK 17, Python 3.12, Android SDK platform 37.0, platform-tools and build-tools 36.0.0. Set `ANDROID_HOME` or create `local.properties` with `sdk.dir`. Use Android Studio to open this folder, or run the Gradle wrapper. The initial build needs repository and Python package access.
 
 For stream merging, install Android NDK r29 on Linux x86-64 and set `ANDROID_NDK_HOME`. Run `./tools/build-ffmpeg.sh` to build both ABIs or pass `arm64-v8a` for an ARM64-only build. The script checks the upstream source archive before compiling it. Gradle packages the executables from `app/src/main/jniLibs`. Builds without those files can download single streams.
 
@@ -144,7 +148,7 @@ Run `python3 tools/build-streamlink-wheels.py` with the same Linux Android NDK r
 ./tools/build-ffmpeg.sh
 python3 tools/prepare-aria2.py
 python3 tools/build-streamlink-wheels.py
-./gradlew :app:assembleDebug :app:testDebugUnitTest
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintRelease
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease
 ```
@@ -155,7 +159,11 @@ Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with your release 
 
 ## Verification
 
-Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, snapshot reuse and repair, two-way sync, update selection, storage estimates and rendering at multiple display and font sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`. For the Python bridge tests use a Python 3.12 virtual environment.
+Robolectric tests cover queue recovery, file verification, feed parsing, scheduling, encrypted backup and restore, snapshot reuse and repair, two-way sync, update selection, storage estimates and rendering at multiple display and font sizes. Screenshot examples use synthetic entries rendered from Cove’s Compose screens. The test PNGs are written to `app/build/screenshots`.
+
+After the unit tests, run `./tools/test-webdav.sh` with Bash, Python 3, OpenSSL and JDK tools on your path. This starts a temporary HTTPS server on loopback, checks two-client sync and storage review, and restores a single file from an encrypted WebDAV ZIP. The test JVM uses a temporary trust store. No WebDAV account is required.
+
+For the Python bridge tests use a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv .venv
