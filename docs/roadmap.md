@@ -6,6 +6,7 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 | Release | What you can do |
 | --- | --- |
+| [2.8](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.8.0) | [Compare a snapshot with your library](preservation.md#compare-a-snapshot-with-your-library) to find gaps and repair candidates without reading media. |
 | [2.7](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.7.0) | [Link files from Archive mode](preservation.md#link-a-verified-archive) with verified content and source details. |
 | [2.6](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.6.0) | Search a portable ZIP and [restore selected files](preservation.md#restore-selected-files-from-a-full-zip) with verification before and after selection. Check whole-file SHA-256 values for new snapshot and sync media ZIPs. |
 | [2.5](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.5.0) | [Update all engines](../README.md#updating-download-engines) in Settings. [Review storage](preservation.md#review-storage) for local duplicates, shared file references and missing backup media. |
@@ -17,7 +18,6 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 ## Next priorities
 
-- **Recovery readiness.** Check which library files have a matching backup, and which entries are missing or have changed since the selected snapshot.
 - **Scheduled verification.** Add an opt-in check of backed-up media, with resumable progress for large collections.
 
 These priorities can change as testing and user feedback reveal gaps. [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues) with your Cove version, Android version and storage provider. Leave out private URLs, passwords and backup contents.

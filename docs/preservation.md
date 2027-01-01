@@ -178,6 +178,32 @@ Choose the backup mode, destination and encryption settings. **Enable daily chec
 
 To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
 
+## Compare a snapshot with your library
+
+Use **Settings → Backup and restore → Incremental** to choose a folder or WebDAV directory. Enter the archive passphrase if needed, select a snapshot with **Browse snapshots**, then tap **Compare with library**. The report covers the entire library, even if you opened Backups from a selection.
+
+<img src="screenshots/snapshot-coverage.png" width="34%" alt="Snapshot coverage report showing a new file and a repair candidate">
+
+Cove reads the snapshot index and checks the storage listing twice. It compares each entry’s recorded SHA-256 and byte length with the snapshot and checks the listed size of the corresponding media ZIP. Renaming a file or changing its tags does not break a match. Two library entries can share one backup file.
+
+Search by file, creator, tag or status. Turn on **Needs attention** to hide ordinary matches.
+
+| Status | What to do |
+| --- | --- |
+| Match listed | The backup ZIP is listed at the expected size. Verify the snapshot before relying on it. |
+| Repair candidate | The local copy was last marked changed or missing and the recorded original has a match. Use **Repair from snapshot** to recover a verified copy. |
+| Check access | Restore the provider grant or choose a separate copy to restore. |
+| No match | Try a different snapshot or back up this file. |
+| No checksum | Run **Verify all** in Library. |
+| Backup file missing or Backup size changed | Check access, try another backup or create a new set. |
+| Size unknown | The provider listed the file without its length. Use **Verify snapshot** to check the bytes. |
+
+The report also counts unique file contents recorded only in the snapshot. Use **Choose files to restore** to find older copies. Comparison leaves your files and settings unchanged. It does not read media or detect same-size corruption. Run **Library → Verify all** to refresh local health and **Verify snapshot** to check backup contents.
+
+### Scheduled recovery points
+
+Backups opens the most recently saved snapshot. On Cove 2.8 and later a snapshot of a selection leaves the previous full-library snapshot in place for daily backups and repairs. The first scheduled incremental check after upgrading writes a full index even when the library looks unchanged. Keep the previous snapshots until you verify the new one. Existing media can be reused when its recorded identity and size match.
+
 ## Review storage
 
 ### Local duplicates
