@@ -8,7 +8,7 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 
 **Android 10+ · ARM64 and x86-64**
 
-[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.6.0/Cove-2.6.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.6.0/Cove-2.6.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
+[**Download for ARM64 phones**](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.7.0/Cove-2.7.0-arm64.apk) · [Universal APK](https://github.com/mattjamieson1983-lang/Cove/releases/download/v2.7.0/Cove-2.7.0.apk) · [All releases](https://github.com/mattjamieson1983-lang/Cove/releases) · [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues)
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="31%" alt="Cove home with media input, batch actions, and recent downloads">
@@ -25,10 +25,10 @@ Cove runs **gallery-dl**, **yt-dlp**, **Streamlink** and **FFmpeg** on your devi
 5. **Recover files.** Search a full ZIP or incremental snapshot with **Choose files to restore** and check the total size before saving copies. Use **Repair from snapshot** to recover exact matches for missing or changed files. For scheduled repairs, enable **Repair from the last snapshot** before saving the schedule.
 6. **Sync between devices.** In **Backup and restore → Sync**, use the same dedicated folder and passphrase on each device. Review what will move in each direction, then sync once or turn on daily sync. Files with different contents are kept separately.
 7. **Find moved files.** Choose **Library → + → Scan a folder** to reconnect missing entries by their original size and SHA-256 value. Review new files before linking them. Export a CSV or JSON file report from **Library health**.
-8. **Investigate changes.** Open a file’s history to see previous checks, repairs and recorded differences. Choose **Library health → Verify archive folder** to include sidecars in an archive check. Turn on optional **Failure alerts** in **Backup and restore** to catch scheduled backup or sync failures.
+8. **Investigate changes.** Open a file’s history to see previous checks, repairs and recorded differences. Choose **Library health → Verify archive folder** to include sidecars in an archive check. [Link verified files](docs/preservation.md#link-a-verified-archive) to recover their original source and creator details. Turn on optional **Failure alerts** in **Backup and restore** to catch scheduled backup or sync failures.
 9. **Review storage.** Compare duplicate groups in **Library health**. In **Backup and restore**, review media ZIPs against all visible snapshot and sync records without changing any files.
 
-[Preservation guide](docs/preservation.md) · [Storage review](docs/preservation.md#review-storage) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.6.0)
+[Preservation guide](docs/preservation.md) · [Storage review](docs/preservation.md#review-storage) · [Folder recovery](docs/preservation.md#find-moved-files) · [Two-way media sync](docs/preservation.md#two-way-media-sync) · [Roadmap](docs/roadmap.md) · [Release notes](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.7.0)
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="31%" alt="Library health showing verification, storage, weekly additions and top sources">
@@ -136,7 +136,7 @@ Cove uses MediaStore or folders you grant through Android’s picker. Unfinished
 
 ## Build
 
-Install JDK 17, Python 3.12, Android SDK platform 37.0, platform-tools and build-tools 36.0.0. Set `ANDROID_HOME` or create `local.properties` with `sdk.dir`. Use Android Studio to open this folder, or run the Gradle wrapper. The initial build needs repository and Python package access.
+Install JDK 17, Python 3.12, Android SDK platform 37.2, platform-tools and build-tools 36.0.0. Set `ANDROID_HOME` or create `local.properties` with `sdk.dir`. Use Android Studio to open this folder, or run the Gradle wrapper. The initial build needs repository and Python package access.
 
 For stream merging, install Android NDK r29 on Linux x86-64 and set `ANDROID_NDK_HOME`. Run `./tools/build-ffmpeg.sh` to build both ABIs or pass `arm64-v8a` for an ARM64-only build. The script checks the upstream source archive before compiling it. Gradle packages the executables from `app/src/main/jniLibs`. Builds without those files can download single streams.
 

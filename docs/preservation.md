@@ -73,6 +73,21 @@ This tool accepts plain UTF-8 lists with relative names in the format Cove write
   <img src="screenshots/archive-check.png" width="34%" alt="Android archive check distinguishing a changed description, missing source and unlisted file">
 </p>
 
+## Link a verified archive
+
+If you moved an Archive mode folder to another phone, you can rebuild library entries from its media and sidecars without returning to the original site. Linking keeps the files in place. A cloud provider may transfer the files for verification.
+
+<img src="screenshots/link-archive.png" width="34%" alt="Choosing Harbour.png from two verified archive files before linking it in Cove">
+
+1. Open **Library health → Verify archive folder** and select the folder containing `SHA256SUMS`. Wait for verification to finish.
+2. Choose **Review files to link**. This appears when every listed checksum matches and the manifest includes `metadata.json`. Unlisted files are ignored.
+3. Check the file names, creators and source sites. Tap a row to include or exclude it. Cove skips existing file references, identical copies and unsupported types. To reconnect existing missing entries, use [Find moved files](#find-moved-files).
+4. Tap **Link** with the selected count. Cove checks the checksum list and metadata again, then re-reads each selected file. If the library or the checked contents changed, verify the folder again. Linking adds entries and leaves their original files in place.
+
+Cove retains read access to the chosen folder only when linking. Keep it available. Linked files can be included in backups and sync. Cove retains the original capture time, title, creator and source where available. Only HTTP and HTTPS addresses without embedded credentials are eligible. Query strings and fragments are removed. The archive cannot supply storage locations or app settings.
+
+The metadata limit for linking is 4 MiB. If the metadata is unavailable or inconsistent, you can still use **Scan a folder** to link supported media without recovering the original metadata. Checksums confirm agreement with the manifest. They cannot establish ownership, authenticity or the safety of a source link.
+
 ## Find moved files
 
 When you rename a folder, switch SD cards or reconnect a storage account, **Library → + → Scan a folder** can find the original bytes. After verification flags an entry as missing or unavailable, **Library health → Find moved files** opens the same scan.
