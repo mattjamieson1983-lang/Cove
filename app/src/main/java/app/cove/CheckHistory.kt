@@ -42,7 +42,8 @@ internal fun SQLiteDatabase.recordCheck(entry: Long, result: String, time: Long,
     val diff = if (result == "Changed") observed else null
     val previous = rawQuery("""SELECT id,result,observed_size,observed_sha FROM file_checks
         WHERE entry=? ORDER BY id DESC LIMIT 1""", arrayOf(entry.toString())).use { cursor ->
-        if (cursor.moveToFirst() && result == cursor.getString(1) && cursor.getString(3) == diff?.first &&
+        if (cursor.moveToFirst() && result == cursor.getString(1) &&
+            (if (cursor.isNull(3)) null else cursor.getString(3)) == diff?.first &&
             (if (cursor.isNull(2)) null else cursor.getLong(2)) == diff?.second) cursor.getLong(0)
         else null
     }

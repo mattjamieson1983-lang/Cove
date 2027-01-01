@@ -37,11 +37,20 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun rememberExpandedSheetState() = rememberBottomSheetState(
+    initialValue = SheetValue.Hidden,
+    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+)
 
 private val light = lightColorScheme(
     primary = Color(0xFF006B61), onPrimary = Color.White,
@@ -105,9 +114,9 @@ fun Context.message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHOR
 fun Context.view(uri: String, type: String? = null) {
     try {
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            if (type == null) data = Uri.parse(uri)
+            if (type == null) data = uri.toUri()
             else {
-                setDataAndType(Uri.parse(uri), type)
+                setDataAndType(uri.toUri(), type)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
@@ -184,7 +193,7 @@ fun Cove(app: CoveApp, shared: String?, openBackups: Boolean, consume: () -> Uni
         DownloadService.enqueue(context, urls, settings)
         if (!settings.unmetered && Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("asked", false) &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            prefs.edit().putBoolean("asked", true).apply()
+            prefs.edit { putBoolean("asked", true) }
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -290,9 +299,11 @@ fun Cove(app: CoveApp, shared: String?, openBackups: Boolean, consume: () -> Uni
                         Page.BACKUPS -> Backups(app, { page = Page.LIBRARY }, backupIds.toSet())
                         Page.SETTINGS -> Settings(app.engine, options, theme, {
                             theme = it
-                            prefs.edit().putString("theme", it.mode.name)
-                                .putBoolean("wallpaperColors", it.wallpaperColors)
-                                .putBoolean("oledBlack", it.oledBlack).apply()
+                            prefs.edit {
+                                putString("theme", it.mode.name)
+                                putBoolean("wallpaperColors", it.wallpaperColors)
+                                putBoolean("oledBlack", it.oledBlack)
+                            }
                         }, { showOptions = true }, { page = Page.HOME }, backup = {
                             backupIds = longArrayOf()
                             page = Page.BACKUPS
@@ -306,7 +317,7 @@ fun Cove(app: CoveApp, shared: String?, openBackups: Boolean, consume: () -> Uni
                 if (page != Page.BACKUPS && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
                     NavigationBar(containerColor = if (theme.oledBlack && isDark) colors.surface else colors.surfaceContainer,
                         windowInsets = WindowInsets(0,0,0,0)) {
-                        val narrow = LocalConfiguration.current.screenWidthDp < 380
+                        val narrow = LocalWindowInfo.current.containerSize.width < with(LocalDensity.current) { 380.dp.roundToPx() }
                         val tabs = listOf(
                             Triple(Page.HOME, "Home", Icons.Outlined.Home),
                             Triple(Page.HISTORY, "Downloads", Icons.Outlined.Download),
@@ -335,7 +346,7 @@ fun Cove(app: CoveApp, shared: String?, openBackups: Boolean, consume: () -> Uni
                 return@OptionsSheet
             }
             options = it
-            prefs.edit().putString("defaults", it.json().toString()).apply()
+            prefs.edit { putString("defaults", it.json().toString()) }
             showOptions = false
         }
         if (showBatch) BatchSheet(options, { showBatch = false }, app.engine.hasAria2) { urls, settings ->

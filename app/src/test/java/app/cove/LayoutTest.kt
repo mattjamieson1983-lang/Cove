@@ -1,5 +1,8 @@
 package app.cove
 
+import androidx.core.graphics.drawable.toBitmap
+import androidx.core.net.toUri
+import java.io.ByteArrayOutputStream
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.content.Context
@@ -44,10 +47,18 @@ import org.robolectric.annotation.GraphicsMode
 class LayoutTest {
     @Test fun home() = render(392, 844, "home")
 
+    private fun registerThumbnail(app: CoveApp, uri: String) {
+        val png = ByteArrayOutputStream()
+        checkNotNull(app.getDrawable(R.drawable.ic_cove)).toBitmap(64,64)
+            .compress(Bitmap.CompressFormat.PNG, 100, png)
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri.toUri()) { png.toByteArray().inputStream() }
+    }
+
     @Test fun recentDownloads() {
         val app = RuntimeEnvironment.getApplication() as CoveApp
         val transfer = app.downloads.add("https://example.org/gallery", Options())
-        val image = "android.resource://" + app.packageName + "/" + R.drawable.ic_cove
+        val image = "content://example/gallery.png"
+        registerThumbnail(app,image)
         app.downloads.saved(transfer.id, SavedFile(image, "gallery.png", "image/png"))
         app.downloads.transition(transfer.id, Phase.COMPLETE)
         render(392, 844, "recent-downloads")
@@ -84,6 +95,7 @@ class LayoutTest {
         val task = app.downloads.add("https://gallery.example.org/landscape",Options())
         val files = listOf(SavedFile("content://example/album", "Landscape.cbz","application/vnd.comicbook+zip"),
             SavedFile("content://example/music", "Soundscape.mka","audio/x-matroska"))
+        files.forEach { registerThumbnail(app,it.uri) }
         app.downloads.saved(task.id, files, "", files.mapIndexed { index, file ->
             LibraryEntry.from(file, task).copy(size = listOf(42817351L, 8531304L)[index], health = "Verified")
         })

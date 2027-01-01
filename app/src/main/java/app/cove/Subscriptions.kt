@@ -4,9 +4,10 @@ import android.app.*
 import android.app.job.*
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.util.Xml
 import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import java.net.URL
 import java.time.ZonedDateTime
 import javax.net.ssl.HttpsURLConnection
@@ -124,7 +125,7 @@ internal fun parseFeed(data: ByteArray, allowed: Set<String>): Map<String, Strin
             XmlPullParser.END_TAG -> {
                 if (xml.name in listOf("item","entry")) {
                     val url = extractLink(enclosure.ifBlank { link })
-                    if (url != null && url.startsWith("https://") && Uri.parse(url).host?.lowercase() in allowed)
+                    if (url != null && url.startsWith("https://") && url.toUri().host?.lowercase() in allowed)
                         found[url] = "$stamp $title".take(250)
                     item = false
                 }
@@ -179,19 +180,19 @@ class Subscriptions(private val app: CoveApp) {
         return (0 until array.length()).mapNotNull { runCatching { Watch.read(array.getJSONObject(it)) }.getOrNull() }
             .filterNot { it.options.retired }
     }
-    internal fun optionsFor(url: String): Options? = prefs.getString("rule:" + Uri.parse(url).host?.lowercase(), null)?.let(Options::read)
+    internal fun optionsFor(url: String): Options? = prefs.getString("rule:" + url.toUri().host?.lowercase(), null)?.let(Options::read)
         ?.takeUnless { it.retired }
     internal fun setRule(url: String, options: Options?) {
-        prefs.edit().putString("rule:" + Uri.parse(url).host?.lowercase(), options?.json()?.toString()).apply()
+        prefs.edit { putString("rule:" + url.toUri().host?.lowercase(), options?.json()?.toString()) }
     }
     @Synchronized private fun save(items: List<Watch>) {
-        prefs.edit().putString("list", JSONArray(items.map { it.json() }).toString()).apply()
+        prefs.edit { putString("list", JSONArray(items.map { it.json() }).toString()) }
         mutable.value = items
     }
     @Synchronized internal fun add(watch: Watch): Watch {
         require(watches.value.size < 60)
         val next = prefs.getInt("next", 1000) + 1
-        prefs.edit().putInt("next", next).apply()
+        prefs.edit { putInt("next", next) }
         val stored = watch.copy(id = next, options = watch.options.copy(scheduled = next))
         save(listOf(stored) + watches.value)
         schedule(stored)
@@ -336,7 +337,10 @@ class Maintenance : JobService() {
                                 val item = app.downloads.find(it)
                                 val allowed = item?.phase == Phase.FAILED && item.options.scheduled == 0 &&
                                     item.options.canRetry && !item.options.isRecording && retryPrefs.getInt(it.toString(),0) <= app.retryCount()
-                                if (!allowed) retryPrefs.edit().remove(it.toString()).remove("due:$it").apply()
+                                if (!allowed) retryPrefs.edit {
+                                    remove(it.toString())
+                                    remove("due:$it")
+                                }
                                 allowed && retryPrefs.getLong("due:$it",0L) <= now
                             }.toSet()
                             app.downloads.retry(eligible)
@@ -383,11 +387,16 @@ class Maintenance : JobService() {
             val prefs = app.getSharedPreferences("retry", MODE_PRIVATE)
             val count = 1 + prefs.getInt(id.toString(),0)
             if (count > app.retryCount()) {
-                prefs.edit().remove(id.toString()).remove("due:$id").apply()
+                prefs.edit {
+                    remove(id.toString())
+                    remove("due:$id")
+                }
                 return
             }
-            prefs.edit().putInt(id.toString(), count)
-                .putLong("due:$id", System.currentTimeMillis() + (60000L shl (count - 1))).apply()
+            prefs.edit {
+                putInt(id.toString(), count)
+                putLong("due:$id", System.currentTimeMillis() + (60000L shl (count - 1)))
+            }
             val jobs = app.getSystemService(JobScheduler::class.java)
             if (jobs.getPendingJob(RETRIES) == null) scheduleRetry(app)
         }
@@ -397,7 +406,10 @@ class Maintenance : JobService() {
                 if (app.downloads.find(id)?.phase == Phase.FAILED) prefs.getLong("due:$id",0L)
                 else {
                     if (app.downloads.find(id)?.phase?.active != true)
-                        prefs.edit().remove(id.toString()).remove("due:$id").apply()
+                        prefs.edit {
+                            remove(id.toString())
+                            remove("due:$id")
+                        }
                     null
                 }
             }.minOrNull() ?: return

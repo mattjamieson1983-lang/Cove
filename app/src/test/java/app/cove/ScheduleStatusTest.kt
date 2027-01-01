@@ -17,6 +17,19 @@ class ScheduleStatusTest {
     private val prefs get() = app.backupPreferences
     private val manager get() = app.getSystemService(NotificationManager::class.java)!!
 
+    @Test fun successRecordsBothCheckpointAndStatus() {
+        val task = DailyTask.BACKUP
+        task.failure(app, BackupIssue("No access"))
+        task.success(app, "Saved") {
+            putString("signature", "library-state")
+            putString("lastRemote", "daily.zip")
+        }
+        assertEquals("library-state", prefs.getString("signature", null))
+        assertEquals("daily.zip", prefs.getString("lastRemote", null))
+        assertEquals("Saved", prefs.getString(task.outcome, null))
+        assertFalse(prefs.contains(task.failed))
+    }
+
     @Test fun failureIsRecordedWithoutNotificationsByDefault() {
         val task = DailyTask.BACKUP
         task.success(app,"Saved")

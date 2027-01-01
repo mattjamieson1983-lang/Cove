@@ -92,6 +92,8 @@ class FolderRecoveryTest {
     private fun scan(vararg files: FolderFile) = app.scanLibraryFolder(app.library.entries.value,files.asSequence(),{ true }) {}
 
     @Test fun movedCopiesRetainMetadataAndLinkOnlySelectedNewMedia() {
+        val before = DownloadsProvider.install(authority = "before")
+        val after = DownloadsProvider.install(authority = "after")
         app.library.importLinked(listOf(old, old.copy(uri = "content://before/2",health = "Unavailable")))
         val moved = file("renamed",bytes)
         val plan = scan(file("fake","different",old.name),moved,file("copy",bytes),file("gone",null))
@@ -117,7 +119,7 @@ class FolderRecoveryTest {
         app.library.applyFolderReview(second,true)
         assertEquals(3,app.library.entries.value.size)
         assertEquals("other.jpg",app.library.entries.value.first().name)
-        assertTrue(Shadows.shadowOf(app.contentResolver).deletedUris.isEmpty())
+        assertTrue(before.deleted.isEmpty() && after.deleted.isEmpty())
     }
 
     @Test fun changedCatalogOrMediaCannotBeCommittedFromStaleReview() {

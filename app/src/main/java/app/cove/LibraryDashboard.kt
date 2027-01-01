@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.format.TextStyle
-import java.util.Locale
+import androidx.compose.ui.platform.LocalConfiguration
 
 internal class LibraryStats(rows: List<LibraryEntry>, today: LocalDate) {
     val verified = rows.count { it.health == "Verified" }
@@ -64,6 +64,7 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
     val stats = remember(rows, today) { LibraryStats(rows, today) }
     if (copies) DuplicateGroupsDialog(stats.groups, duplicates, search) { copies = false }
     val limit = app.preferences().getLong("libraryLimit", 0L)
+    val free = remember(stats) { availableBytes(app.filesDir) }
     fun bytes(count: Long) = Formatter.formatShortFileSize(app, count)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -87,7 +88,8 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
             OptionRow(Icons.Outlined.FolderOpen, "Find moved files", "Reconnect matching files by checksum") { folder = true }
         }
         SectionTitle("Storage")
-        Text(bytes(stats.bytes) + (if (limit > 0) " of ${bytes(limit)}" else "") + " cataloged · ${bytes(app.filesDir.usableSpace)} free on device",
+        Text(bytes(stats.bytes) + (if (limit > 0) " of ${bytes(limit)}" else "") + " cataloged" +
+            free?.let { " · ${bytes(it)} free on device" }.orEmpty(),
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         stats.types.forEach { (name, size) ->
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -113,7 +115,7 @@ internal fun LibraryDashboard(app: CoveApp, rows: List<LibraryEntry>, close: () 
                         Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(count.toFloat()/high)
                             .clip(softCorners).background(if (date == today) colors.primary else colors.secondary))
                     }
-                    Text(date.dayOfWeek.getDisplayName(TextStyle.SHORT,Locale.getDefault()),
+                    Text(date.dayOfWeek.getDisplayName(TextStyle.SHORT,LocalConfiguration.current.locales[0]),
                         style = MaterialTheme.typography.labelSmall)
                 }
             }

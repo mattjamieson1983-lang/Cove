@@ -51,7 +51,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     var retry by rememberSaveable { mutableIntStateOf(0) }
     val media = if (options.cbz) Media.IMAGES else options.media
     val streamlink = options.backend == Backend.STREAMLINK
-    var selected by rememberSaveable(url, options.backend, media) { mutableStateOf<ArrayList<String>?>(null) }
+    var selected by rememberSaveable(url, options.backend, media) { mutableStateOf<List<String>?>(null) }
     val preview by produceState<MediaPreview?>(null, url, Triple(options.backend, media, options.quality), retry) {
         value = null
         value = engine.preview(url, options.copy(media = media))
@@ -71,7 +71,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     }
     if (chooseFormat && info?.formats?.isNotEmpty() == true) {
         ModalBottomSheet(onDismissRequest = { chooseFormat = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = rememberExpandedSheetState(),
             containerColor = colors.surface) {
             FormatChoices(info.formats, options.stream, engine.hasFfmpeg, streamlink = streamlink) { choice ->
                 val next = if (choice == null) options.copy(stream = null) else
@@ -85,7 +85,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
     }
 
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState(),
         containerColor = colors.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
             LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -125,8 +125,8 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                             Text("${checked.size} of ${entries.size} selected", Modifier.weight(1f),
                                 color = colors.onSurfaceVariant)
                             TextButton({
-                                selected = if (checked.size == entries.size) arrayListOf()
-                                    else ArrayList(entries.map { it.key })
+                                selected = if (checked.size == entries.size) emptyList()
+                                    else entries.map { it.key }
                             }) { Text(if (checked.size == entries.size) "Deselect all" else "Select all shown") }
                         }
                     }
@@ -136,7 +136,7 @@ fun PreviewSheet(url: String, defaults: Options, engine: Engine, close: () -> Un
                 items(entries, key = { it.key }) { entry ->
                     val isChecked = entry.key in checked
                     Row(Modifier.fillMaxWidth().toggleable(isChecked, role = Role.Checkbox, onValueChange = { include ->
-                        selected = ArrayList(if (include) checked + entry.key else checked - entry.key)
+                        selected = (if (include) checked + entry.key else checked - entry.key).toList()
                     }).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(isChecked, onCheckedChange = null)
                         Spacer(Modifier.width(8.dp))
@@ -286,7 +286,7 @@ fun BatchSheet(defaults: Options, close: () -> Unit, aria2Available: Boolean,
         }
         return
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState(),
         containerColor = colors.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).imePadding()) {
             SectionTitle("Batch downloads")

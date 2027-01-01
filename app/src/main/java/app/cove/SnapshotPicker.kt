@@ -20,16 +20,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun SnapshotPicker(rows: List<SnapshotChoice>, close: () -> Unit, restore: (List<SnapshotChoice>) -> Unit) {
+internal fun SnapshotPicker(rows: List<SnapshotChoice>, close: () -> Unit, fullZip: Boolean = false,
+    restore: (List<SnapshotChoice>) -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            SnapshotContents(rows, close, restore)
+            SnapshotContents(rows, close, fullZip, restore)
         }
     }
 }
 
 @Composable
-internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, restore: (List<SnapshotChoice>) -> Unit) {
+internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, fullZip: Boolean = false,
+    restore: (List<SnapshotChoice>) -> Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     val chosen = remember(rows) { mutableStateMapOf<Int, SnapshotChoice>() }
@@ -39,7 +41,7 @@ internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, res
     }
     val total by remember(chosen) { derivedStateOf { chosen.values.sumOf { it.size } } }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
-        PageHeader("Snapshot files", close)
+        PageHeader(if (fullZip) "Backup files" else "Snapshot files", close)
         OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Search files, creators or collections") })
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -66,7 +68,8 @@ internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, res
             }
         }
         HorizontalDivider()
-        Text("Adds copies to Downloads/Cove/Restored. App settings stay unchanged.",
+        Text((if (fullZip) "Reads the full ZIP again. " else "") +
+            "Adds copies to Downloads/Cove/Restored. App settings stay unchanged.",
             Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         Button({ restore(chosen.values.toList()) }, Modifier.fillMaxWidth().padding(bottom = 12.dp),
             enabled = chosen.isNotEmpty()) {

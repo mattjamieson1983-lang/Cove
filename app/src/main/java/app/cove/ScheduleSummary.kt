@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import java.text.DateFormat
 import java.util.Date
 
@@ -24,7 +25,7 @@ internal fun ScheduleSummary(app: CoveApp, retry: (DailyTask) -> Unit) {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     fun alerts(enabled: Boolean) {
-        prefs.edit().putBoolean(ALERTS_ENABLED,enabled).apply()
+        prefs.edit { putBoolean(ALERTS_ENABLED,enabled) }
         if (!enabled) DailyTask.entries.forEach { it.clear(app) }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->

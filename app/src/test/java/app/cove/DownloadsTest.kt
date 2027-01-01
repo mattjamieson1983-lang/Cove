@@ -1,7 +1,7 @@
 package app.cove
 
 import android.content.Context
-import android.app.job.JobInfo
+import android.net.NetworkCapabilities
 import android.app.job.JobScheduler
 import java.io.File
 import org.json.JSONObject
@@ -206,7 +206,7 @@ class DownloadsTest {
         UnmeteredDownloads.schedule(app)
         UnmeteredDownloads.schedule(app)
         val job = app.getSystemService(JobScheduler::class.java).allPendingJobs.single()
-        assertEquals(JobInfo.NETWORK_TYPE_UNMETERED, job.networkType)
+        assertTrue(checkNotNull(job.requiredNetwork).hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
         assertTrue(job.isPersisted)
     }
 

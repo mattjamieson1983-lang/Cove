@@ -1,6 +1,5 @@
 package app.cove
 
-import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -21,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -256,14 +257,19 @@ private fun LibrarySettings(app: CoveApp, rows: List<LibraryEntry>, close: () ->
         Column(Modifier.verticalScroll(rememberScrollState())) {
             stats.forEach { (type, list) -> Text("${type.replaceFirstChar(Char::uppercase)} · ${Formatter.formatFileSize(app, list.sumOf { it.size })}") }
             Spacer(Modifier.height(10.dp))
-            Text("${Formatter.formatFileSize(app, app.filesDir.usableSpace)} free on device")
+            remember(rows) { availableBytes(app.filesDir) }?.let {
+                Text("${Formatter.formatFileSize(app, it)} free on device")
+            }
             OutlinedTextField(limit,{ limit = it.filter(Char::isDigit).take(9) }, label = { Text("Library limit in MB") },
                 placeholder = { Text("No limit") },singleLine=true)
             AppearanceSwitch("Daily integrity check", "While charging on an unmetered network",auto) { auto = it }
             Text("A first check establishes a baseline for files saved before Cove 2.0.", style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = { TextButton({
-        prefs.edit().putLong("libraryLimit", (limit.toLongOrNull() ?: 0L) * 1000000L).putBoolean("autoVerify", auto).apply()
+        prefs.edit {
+            putLong("libraryLimit", (limit.toLongOrNull() ?: 0L) * 1000000L)
+            putBoolean("autoVerify", auto)
+        }
         Maintenance.schedule(app)
         close()
     }) { Text("Save") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
@@ -277,7 +283,7 @@ private fun MediaDetails(library: Library, e: LibraryEntry, loader: ImageLoader,
     val meta = remember(e) { e.json() }
     var checks by remember(e.id) { mutableStateOf(false) }
     if (checks) CheckHistoryDialog(library, e) { checks = false }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionTitle(e.title)
@@ -330,7 +336,7 @@ private fun MediaPlayer(e: LibraryEntry) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val player = remember(e.uri) { ExoPlayer.Builder(context).build().apply {
-        setMediaItem(MediaItem.fromUri(Uri.parse(e.uri)))
+        setMediaItem(MediaItem.fromUri(e.uri.toUri()))
         prepare()
     } }
     DisposableEffect(player, owner) {

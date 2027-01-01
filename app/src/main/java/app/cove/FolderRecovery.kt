@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.core.net.toUri
 import java.io.InterruptedIOException
 import java.util.ArrayDeque
 import org.json.JSONObject
@@ -118,7 +119,7 @@ internal fun Context.checkFolderReview(review: FolderReview, addNew: Boolean, ac
     files.forEachIndexed { i, row ->
         checkScanning(active)
         progress(i + 1)
-        val identity = openBackup(Uri.parse(row.uri)).use { fingerprint(it) { !active() } }
+        val identity = openBackup(row.uri.toUri()).use { fingerprint(it) { !active() } }
         if (identity.first != row.sha256 || identity.second != row.size)
             throw BackupIssue("A file changed after the scan. Scan again to review the new contents.")
     }

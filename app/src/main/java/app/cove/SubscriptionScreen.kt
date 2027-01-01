@@ -1,6 +1,5 @@
 package app.cove
 
-import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -19,6 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
 import java.util.Date
@@ -46,7 +47,7 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
             Column(Modifier.fillMaxWidth().clip(softCorners).background(colors.surfaceContainer).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(Uri.parse(w.url).host.orEmpty(), Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                    Text(w.url.toUri().host.orEmpty(), Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Switch(w.enabled, { value ->
                         store.change(w.copy(enabled = value, due = maxOf(w.due, System.currentTimeMillis()), attempt = 0))
@@ -90,7 +91,7 @@ internal fun SubscriptionsScreen(app: CoveApp, seed: String, defaults: Options) 
                 modifier = Modifier.padding(vertical = 8.dp))
             Choices(listOf(0, 1, 2, 3, 5), retries, { if (it == 0) "Off" else it.toString() }) {
                 retries = it
-                app.preferences().edit().putInt("retryCount", it).apply()
+                app.preferences().edit { putInt("retryCount", it) }
             }
         }
     }
@@ -142,7 +143,7 @@ private fun AddWatch(app: CoveApp, seed: String, defaults: Options, close: () ->
         }
         return
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState()) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding()
             .padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionTitle("Add source")

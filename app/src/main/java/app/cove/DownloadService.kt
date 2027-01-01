@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -129,7 +130,7 @@ class TransferListener(
             check(!cancelled())
             app.downloads.saved(item.id, records.map { SavedFile(it.uri, it.name, it.type) }, key, records)
         } catch (e: Exception) {
-            (staged + manifests).forEach { runCatching { delete(Uri.parse(it.uri)) } }
+            (staged + manifests).forEach { runCatching { delete(it.uri.toUri()) } }
             throw e
         }
     }

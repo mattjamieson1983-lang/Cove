@@ -1,5 +1,6 @@
 package app.cove
 
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,10 +58,12 @@ internal fun restoreState(app: CoveApp, state: JSONObject) {
     app.downloads.restoreHistory(history)
     bookmarks.forEach { app.downloads.bookmark(it.url, it.label, it.options) }
     watches.forEach { app.subscriptions.add(it) }
-    app.preferences().edit().putString("theme", theme.name)
-        .putBoolean("oledBlack", state.optBoolean("oledBlack"))
-        .putBoolean("wallpaperColors", state.optBoolean("wallpaperColors"))
-        .putInt("retryCount", state.optInt("retryCount", 2).coerceIn(0,5))
-        .putLong("libraryLimit", state.optLong("libraryLimit").coerceAtLeast(0))
-        .putString("defaults", defaults.json().toString()).apply()
+    app.preferences().edit {
+        putString("theme", theme.name)
+        putBoolean("oledBlack", state.optBoolean("oledBlack"))
+        putBoolean("wallpaperColors", state.optBoolean("wallpaperColors"))
+        putInt("retryCount", state.optInt("retryCount", 2).coerceIn(0,5))
+        putLong("libraryLimit", state.optLong("libraryLimit").coerceAtLeast(0))
+        putString("defaults", defaults.json().toString())
+    }
 }

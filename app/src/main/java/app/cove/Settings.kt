@@ -1,16 +1,16 @@
 package app.cove
 
+import android.Manifest
 import android.content.Intent
-import android.net.Uri
-import android.provider.DocumentsContract
-
+import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,11 +25,41 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+/** Android 17 requires a separate grant for local servers. Never prompt on startup. */
+@Composable
+internal fun LocalNetworkOption() {
+    if (Build.VERSION.SDK_INT < 37) return
+    val context = LocalContext.current
+    val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+    fun allowed() = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(allowed()) }
+    var declined by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { result ->
+        granted = result
+        declined = !result
+    }
+    LifecycleResumeEffect(context) {
+        granted = allowed()
+        onPauseOrDispose { }
+    }
+    OptionRow(Icons.Outlined.Wifi, "Local network access", when {
+        granted -> "Allowed · Manage in Android settings"
+        declined -> "Off · Open Android settings to allow local servers"
+        else -> "Optional for WebDAV and media on your home network"
+    }) {
+        if (!granted && !declined) ask.launch(permission)
+        else context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            "package:${context.packageName}".toUri()))
+    }
+}
 
 @Composable
 fun Settings(
@@ -86,6 +116,7 @@ fun Settings(
         Spacer(Modifier.height(4.dp))
         OptionRow(Icons.Rounded.Tune, "Download options", options.summary, configure)
         OptionRow(Icons.Outlined.Folder, "Default save folder", folderLabel(options), configure)
+        LocalNetworkOption()
         HorizontalDivider(Modifier.padding(vertical = 16.dp), color = colors.outlineVariant)
         OptionRow(Icons.Outlined.Language, "Supported sites", "gallery-dl documentation", { context.view(SITES) })
         OptionRow(Icons.Outlined.Info, "About Cove", "Version " + BuildConfig.VERSION_NAME + "  ·  Licenses", { showLicense = true })
@@ -316,7 +347,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
         backend = selected
         if (selected == Backend.VIDEO || selected == Backend.STREAMLINK) cbz = false
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState(),
         containerColor = colors.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).imePadding()) {
             Text("Download options", fontWeight = FontWeight.SemiBold, fontSize = 24.sp)
@@ -388,7 +419,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
             }
             Spacer(Modifier.height(12.dp))
             SectionTitle("Preservation")
-            if (siteUrl != null) AppearanceSwitch("Use only for " + Uri.parse(siteUrl).host,
+            if (siteUrl != null) AppearanceSwitch("Use only for " + siteUrl.toUri().host,
                 "Remember these settings for this site. Turn off to return to global defaults.",siteOnly) { siteOnly = it }
             AppearanceSwitch("Archive mode", "Keep source details, descriptions, original media and SHA-256 checksums in separate folders.", archiveMode) { archiveMode = it }
             if (!archiveMode) AppearanceSwitch("Reuse identical files", "Reference verified copies across sites in this storage location.", deduplicate) { deduplicate = it }
@@ -401,7 +432,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
             SectionTitle("Saving")
             OptionRow(Icons.Outlined.Folder, "Choose folder",
                 folderLabel(options.copy(destination = destination, bySite = bySite))) {
-                folderPicker.launch(destination.takeIf { it.isNotEmpty() }?.let(Uri::parse))
+                folderPicker.launch(destination.takeIf { it.isNotEmpty() }?.toUri())
             }
             if (destination.isNotEmpty()) TextButton({ destination = "" }) { Text("Use Downloads/Cove") }
             AppearanceSwitch("Organize by site", "Create a folder for each site", bySite) { bySite = it }
@@ -443,7 +474,7 @@ fun OptionsSheet(options: Options, close: () -> Unit, perDownload: Boolean = fal
 
 fun folderLabel(options: Options): String {
     val folder = if (options.destination.isEmpty()) "Downloads/Cove" else {
-        runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(options.destination)) }
+        runCatching { DocumentsContract.getTreeDocumentId(options.destination.toUri()) }
             .getOrDefault("").substringAfterLast('/').substringAfterLast(':').ifEmpty { "Selected folder" }
     }
     return if (options.bySite) "$folder/site" else folder

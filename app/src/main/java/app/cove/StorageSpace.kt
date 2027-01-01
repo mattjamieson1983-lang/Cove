@@ -1,13 +1,13 @@
 package app.cove
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.text.format.Formatter
+import androidx.core.net.toUri
 import java.io.File
 
 internal enum class StorageLocation(val label: String) {
@@ -42,6 +42,10 @@ internal fun storageShortage(
     return null
 }
 
+// Free now, without counting other apps' evictable cache as usable space.
+internal fun availableBytes(path: File): Long? =
+    runCatching { StatFs(path.absolutePath).availableBytes }.getOrNull()
+
 internal class TransferStorage(private val context: Context, private val scratch: File, destination: String) {
     private val manager = context.getSystemService(StorageManager::class.java)
     private val target by lazy { resolveVolume(destination) }
@@ -55,19 +59,17 @@ internal class TransferStorage(private val context: Context, private val scratch
     }
 
     fun issue(incoming: Long, published: Long, mergeExtra: Long): String {
-        val scratchAvailable = available(scratch) ?: return ""
-        val shortage = storageShortage(scratchAvailable, target?.let(::available), shared,
+        val scratchAvailable = availableBytes(scratch) ?: return ""
+        val shortage = storageShortage(scratchAvailable, target?.let(::availableBytes), shared,
             incoming, published, mergeExtra) ?: return ""
         val need = Formatter.formatShortFileSize(context, shortage.required)
         val remaining = Formatter.formatShortFileSize(context, shortage.available)
         return "Free up space in ${shortage.location.label}. Cove needs $need and $remaining is available."
     }
 
-    private fun available(path: File) = runCatching { StatFs(path.absolutePath).availableBytes }.getOrNull()
-
     private fun resolveVolume(destination: String): File? {
         if (destination.isEmpty()) return Environment.getExternalStorageDirectory()
-        val tree = Uri.parse(destination)
+        val tree = destination.toUri()
         if (tree.authority != "com.android.externalstorage.documents") return null
         val root = runCatching { DocumentsContract.getTreeDocumentId(tree).substringBefore(':') }.getOrNull()
             ?: return null

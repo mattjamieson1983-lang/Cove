@@ -1,0 +1,13 @@
+allprojects { proj ->
+    proj.pluginManager.withPlugin("com.android.application") {
+        def work = new File(System.getenv("COVE_DAV_TEST"))
+        proj.android.sourceSets.test.kotlin.srcDir(proj.rootProject.file("tests/webdav"))
+        proj.tasks.withType(Test).configureEach {
+            systemProperty "cove.fixture", new File(work, "port").text.trim()
+            systemProperty "javax.net.ssl.trustStore", new File(work, "trust.p12").absolutePath
+            systemProperty "javax.net.ssl.trustStorePassword", "fixture"
+            systemProperty "https.nonProxyHosts", "localhost|127.*"
+            systemProperty "http.nonProxyHosts", "localhost|127.*"
+        }
+    }
+}

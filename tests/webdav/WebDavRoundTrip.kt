@@ -1,0 +1,92 @@
+package app.cove
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.Assert.*
+import java.io.ByteArrayOutputStream
+import org.json.JSONObject
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WebDavRoundTrip {
+    @Test fun encryptedSnapshotOnTestWebDAV() {
+        val endpoint = "https://127.0.0.1:" + System.getProperty("cove.fixture") + "/media/"
+        val settings = BackupSettings("",endpoint,"test","fixture","temporary test phrase",false,true)
+        val folder = settings.folder(RuntimeEnvironment.getApplication())
+        val vault = IncrementalBackup(folder, settings.password, { true }) {}
+        val data = "media contents".toByteArray()
+        val item = BackupItem(JSONObject().put("name","sample.jpg"),data.size.toLong(),fingerprint(data.inputStream()).first) { data.inputStream() }
+        val snap = vault.save(listOf(item), null, null)
+        assertEquals(1, snap.uploaded)
+        assertEquals(listOf(snap.name), folder.snapshots())
+        val next = vault.save(listOf(item), null, snap.name)
+        assertEquals(1, next.reused)
+        assertEquals(2, folder.snapshots().size)
+        assertEquals(1, vault.verify(next.name))
+        val result = ByteArrayOutputStream()
+        vault.restoreSelected(next.name, vault.browse(next.name)) { _,_,_ -> result }
+        assertArrayEquals(data, result.toByteArray())
+        val peer = settings.folder(RuntimeEnvironment.getApplication())
+        val peerVault = IncrementalBackup(peer,settings.password,{ true }) {}
+        check(MediaSync.scan(emptyList(), peer, settings.password, { true }) {}.downloads == 0)
+        val first = vault.save(listOf(item),null,null,true)
+        val row = LibraryEntry(1,"content://peer/test","sample.jpg","image/jpeg",item.size,item.sha256,"",123,"{}","{}","Verified")
+        val other = "different contents under the same name".toByteArray()
+        val second = item.copy(size = other.size.toLong(), sha256 = fingerprint(other.inputStream()).first, open = { other.inputStream() })
+        val otherRow = row.copy(size = second.size, sha256 = second.sha256)
+        val plan = MediaSync.scan(listOf(otherRow),peer,settings.password,{ true }) {}
+        assertEquals(1,plan.downloads)
+        assertEquals(1,plan.upload.size)
+        val received = ByteArrayOutputStream()
+        peerVault.restoreSelected(first.name,plan.incoming.getValue(first.name)) { _,_,_ -> received }
+        assertArrayEquals(data,received.toByteArray())
+        val back = peerVault.save(listOf(second),null,null,true)
+        val reverse = MediaSync.scan(listOf(row),folder,settings.password,{ true }) {}
+        assertEquals(1,reverse.downloads)
+        val backBytes = ByteArrayOutputStream()
+        vault.restoreSelected(back.name,reverse.incoming.getValue(back.name)) { _,_,_ -> backBytes }
+        assertArrayEquals(other,backBytes.toByteArray())
+        assertFalse(MediaSync.scan(listOf(row,otherRow),folder,settings.password,{ true }) {}.hasChanges)
+        assertEquals(2,folder.snapshots().size)
+        assertEquals(2,folder.syncBatches().size)
+        val audit = vault.reviewStorage()
+        assertEquals(2,audit.snapshots)
+        assertEquals(2,audit.batches)
+        assertEquals(4L,audit.references)
+        assertEquals(3,audit.objects)
+        assertEquals(0,audit.unknownSizes)
+        assertEquals(0,audit.additional)
+        assertEquals(1,audit.copies)
+        assertEquals(0,audit.broken)
+        assertTrue(audit.knownBytes > 0)
+        assertEquals(audit,peerVault.reviewStorage())
+    }
+
+    @Test fun selectOneEncryptedFileOnWebDAV() {
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val endpoint = "https://127.0.0.1:" + System.getProperty("cove.fixture") + "/media/"
+        val settings = BackupSettings("",endpoint,"test","fixture","temporary test phrase",false)
+        val target = DavTarget(settings,"sample.zip")
+        val rows = listOf("one","two","three").map { name ->
+            val bytes = name.toByteArray()
+            BackupItem(JSONObject().put("name","$name.png"),bytes.size.toLong(),
+                fingerprint(bytes.inputStream()).first) { bytes.inputStream() }
+        }
+        target.save { out -> BackupArchive(settings.password).write(out, rows) }
+        val catalog = BackupJobs.browseZip(app,settings,null,"sample.zip",{ true }) {}
+        assertEquals(3,catalog.rows.size)
+        val output = android.net.Uri.withAppendedPath(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,"42")
+        val bytes = ByteArrayOutputStream()
+        val shadow = org.robolectric.Shadows.shadowOf(app.contentResolver)
+        org.robolectric.shadows.ShadowStatFs.registerStats(android.os.Environment.getExternalStorageDirectory(),900_000,800_000,800_000)
+        org.robolectric.shadows.ShadowStatFs.registerStats(app.cacheDir,900_000,800_000,800_000)
+        DownloadsProvider.install(42)
+        shadow.registerOutputStream(output,bytes)
+        shadow.registerInputStreamSupplier(output) { bytes.toByteArray().inputStream() }
+        BackupJobs.restoreZipSelection(app,settings,catalog,listOf(catalog.rows[1]),{ true }) {}
+        assertEquals("two",bytes.toString())
+        assertEquals("two.png",app.library.entries.value.single().name)
+    }
+}

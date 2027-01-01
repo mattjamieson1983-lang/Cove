@@ -67,7 +67,7 @@ class PreservationTest {
         val folder = File(app.cacheDir,"preserve").also { it.mkdirs() }
         val file = File(folder, "lake.jpg").also { it.writeBytes(original) }
         val shadow = Shadows.shadowOf(app.contentResolver)
-        shadow.setNextDatabaseIdForInserts(100)
+        DownloadsProvider.install(101)
         val streams = (101..105).map {
             ByteArrayOutputStream().also { output ->
                 val uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.toString())

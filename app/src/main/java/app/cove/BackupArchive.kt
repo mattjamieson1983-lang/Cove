@@ -75,7 +75,8 @@ internal class BackupArchive(
                     zip.putNextEntry(ZipParameters().apply {
                         fileNameInZip = path
                         entrySize = size
-                        compressionLevel = CompressionLevel.NO_COMPRESSION
+                        // Keep streaming DEFLATE for existing readers, using the lightest level in Zip4j 2.12.
+                        compressionLevel = CompressionLevel.FASTEST
                         if (protected) {
                             isEncryptFiles = true
                             encryptionMethod = EncryptionMethod.AES

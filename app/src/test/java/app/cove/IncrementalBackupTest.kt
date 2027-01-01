@@ -133,7 +133,7 @@ class IncrementalBackupTest {
         ShadowStatFs.registerStats(app.cacheDir,900_000,800_000,800_000)
         val output = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI,"42")
         val bytes = ByteArrayOutputStream()
-        shadow.setNextDatabaseIdForInserts(41)
+        DownloadsProvider.install(42)
         shadow.registerOutputStream(output,bytes)
         shadow.registerInputStreamSupplier(output) { bytes.toByteArray().inputStream() }
         vault.save(listOf(peer), null, null, sync = true)
@@ -250,6 +250,46 @@ class IncrementalBackupTest {
         assertFalse(vault.available(snapshot.name))
     }
 
+    @Test fun mediaZipHeaderChangeIsDetectedForReusedSnapshotsAndSync() {
+        val files = listOf(item("lake.jpg","photo"))
+        val original = vault.save(files,null,null)
+        val next = vault.save(files,null,original.name)
+        val batch = vault.save(files,null,null,sync = true)
+        assertEquals(1,next.reused)
+        assertEquals(2,folder.objects().size)
+        for (name in folder.objects()) {
+            // Changing a local header timestamp does not change the media payload.
+            val data = folder.storage.getValue(name)
+            data[10] = (data[10].toInt() xor 1).toByte()
+        }
+        for (snapshot in listOf(original, next, batch)) {
+            assertTrue(vault.available(snapshot.name))
+            assertThrows(BackupIssue::class.java) { vault.verify(snapshot.name) }
+            val selected = vault.browse(snapshot.name)
+            assertThrows(BackupIssue::class.java) {
+                vault.restoreSelected(snapshot.name,selected) { _,_,_ -> ByteArrayOutputStream() }
+            }
+        }
+    }
+
+    @Test fun legacySnapshotWithoutZipDigestStaysReadableAndReusable() {
+        val media = item("lake.jpg","old bytes")
+        val name = "cove-media-" + "a".repeat(32) + ".zip"
+        val index = "cove-snapshot-20250101-100001-11111111.zip"
+        val archive = BackupArchive(secret)
+        folder.put(name) { archive.write(it,listOf(media)) }
+        val meta = JSONObject().put("name","lake.jpg").put("size",media.size).put("sha256",media.sha256)
+            .put("object",name).put("objectBytes",folder.size(name))
+        folder.put(index) { archive.write(it,emptyList(),index = JSONObject().put("files",org.json.JSONArray().put(meta))) }
+        assertEquals(1,vault.verify(index))
+        media.metadata.put("objectSha256","untrusted metadata")
+        val next = vault.save(listOf(media),null,index)
+        assertEquals(1,next.reused)
+        val bytes = ByteArrayOutputStream()
+        vault.restore(next.name,null) { _,_,_ -> bytes }
+        assertEquals("old bytes",bytes.toString())
+    }
+
     @Test fun failedReadbackAndCancellationKeepOldSnapshot() {
         val first = vault.save(listOf(item("a.jpg","one")),null,null)
         folder.corruptWrites = true
@@ -322,6 +362,7 @@ class IncrementalBackupTest {
 
     @Test fun repairKeepsCatalogIdentityAndEditsAndNeverWritesToDamagedUri() {
         val app = RuntimeEnvironment.getApplication() as CoveApp
+        val originals = DownloadsProvider.install(authority = "example")
         val original = Uri.parse("content://example/old")
         val shadow = Shadows.shadowOf(app.contentResolver)
         val row = item("original.jpg","original bytes")
@@ -338,7 +379,7 @@ class IncrementalBackupTest {
         val bytes = ByteArrayOutputStream()
         ShadowStatFs.registerStats(Environment.getExternalStorageDirectory(),900_000,800_000,800_000)
         ShadowStatFs.registerStats(app.cacheDir,900_000,800_000,800_000)
-        shadow.setNextDatabaseIdForInserts(41)
+        DownloadsProvider.install(42)
         shadow.registerOutputStream(output,bytes)
         shadow.registerInputStreamSupplier(output) { bytes.toByteArray().inputStream() }
         val result = app.restoreBackup(null,settings,{ true },{},snapshot.name,true,folder)
@@ -349,6 +390,6 @@ class IncrementalBackupTest {
         assertEquals(output.toString(),repaired.uri)
         assertEquals("original bytes",bytes.toString())
         assertEquals("Verified",repaired.health)
-        assertFalse(original in shadow.deletedUris)
+        assertTrue(originals.deleted.isEmpty())
     }
 }

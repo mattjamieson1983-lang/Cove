@@ -1,6 +1,7 @@
 package app.cove
 
 import java.io.*
+import java.security.DigestInputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -23,7 +24,7 @@ internal val syncBatchName = Regex("""cove-sync-[0-9a-f]{32}\.zip""")
 internal val blobName = Regex("""cove-media-[0-9a-f]{32}\.zip""")
 private val shaPattern = Regex("[0-9a-f]{64}")
 internal data class SnapshotResult(val name: String, val uploaded: Int, val reused: Int)
-private data class Blob(val name: String, val bytes: Long)
+private data class Blob(val name: String, val bytes: Long, val zipSha256: String?)
 internal data class SnapshotChoice(
     val position: Int, val name: String, val title: String, val creator: String,
     val collection: String, val size: Long, val sha: String
@@ -45,7 +46,7 @@ internal class IncrementalBackup(
     private val bag = BackupArchive(password, active)
     private fun checkActive() { if (!active()) throw InterruptedIOException() }
 
-    private fun put(name: String, write: (OutputStream) -> Unit): Long {
+    private fun put(name: String, write: (OutputStream) -> Unit): Blob {
         checkActive()
         val digest = MessageDigest.getInstance("SHA-256")
         folder.put(name) { write(DigestOutputStream(it, digest)) }
@@ -58,7 +59,7 @@ internal class IncrementalBackup(
             bytes = count
         }
         check(bytes > 0)
-        return bytes
+        return Blob(name, bytes, expected)
     }
 
     private fun index(name: String): Pair<List<SnapshotFile>, JSONObject?> {
@@ -76,7 +77,10 @@ internal class IncrementalBackup(
         require(rows.length() <= 50_000)
         return List(rows.length()) { i ->
             val meta = rows.getJSONObject(i)
-            val blob = Blob(meta.getString("object"), meta.getLong("objectBytes"))
+            // Snapshots created before 2.6 carry just the media digest and object size.
+            val zipSha = if (meta.has("objectSha256")) meta.getString("objectSha256") else null
+            require(zipSha == null || shaPattern.matches(zipSha))
+            val blob = Blob(meta.getString("object"), meta.getLong("objectBytes"), zipSha)
             val sha = meta.getString("sha256")
             val size = meta.getLong("size")
             require(blobName.matches(blob.name) && blob.bytes > 0 && shaPattern.matches(sha) && size >= 0)
@@ -103,13 +107,13 @@ internal class IncrementalBackup(
                 } else {
                     val name = "cove-media-" + UUID.randomUUID().toString().replace("-", "") + ".zip"
                     val data = item.copy(metadata = JSONObject().put("name", "payload.bin"))
-                    val count = put(name) { bag.write(it, listOf(data)) }
+                    val uploaded = put(name) { bag.write(it, listOf(data)) }
                     uploads++
-                    Blob(name, count)
+                    uploaded
                 }
             }
             rows.put(JSONObject(item.metadata.toString()).put("sha256", item.sha256).put("size", item.size)
-                .put("object", blob.name).put("objectBytes", blob.bytes))
+                .put("object", blob.name).put("objectBytes", blob.bytes).put("objectSha256", blob.zipSha256))
         }
         checkActive()
         val name = if (sync) "cove-sync-" + UUID.randomUUID().toString().replace("-", "") + ".zip"
@@ -155,6 +159,7 @@ internal class IncrementalBackup(
         if (indexes.isEmpty()) throw BackupIssue("No snapshot or sync records found. Check the folder.")
         if (indexes.size > 5_000) throw BackupIssue("Too many records to review at once.")
         val referenced = mutableMapOf<String, StoredMediaInfo>()
+        val digests = mutableMapOf<String, String>()
         var references = 0L
         indexes.forEachIndexed { i, name ->
             checkActive()
@@ -167,7 +172,9 @@ internal class IncrementalBackup(
                 checkActive()
                 val descriptor = StoredMediaInfo(row.blob.bytes,row.size,row.sha)
                 val previous = referenced.put(row.blob.name,descriptor)
-                if (previous != null && previous != descriptor)
+                val digest = row.blob.zipSha256
+                val known = digest?.let { digests.put(row.blob.name,it) }
+                if ((previous != null && previous != descriptor) || (known != null && known != digest))
                     throw BackupIssue("Records disagree about a media file. Verify the affected backups.")
                 references++
                 if (referenced.size > 100_000) throw BackupIssue("Too many files to review at once.")
@@ -211,12 +218,17 @@ internal class IncrementalBackup(
             status("Reading object ${i+1} of ${needed.size}")
             var found = false
             folder.read(item.blob.name) { input ->
-                val unexpected = bag.read(input) { _, length, sha ->
+                // Include ZIP headers and directory bytes in the same pass as the payload check.
+                val digest = item.blob.zipSha256?.let { MessageDigest.getInstance("SHA-256") }
+                val source = if (digest == null) input else DigestInputStream(input, digest)
+                val unexpected = bag.read(source) { _, length, sha ->
                     require(!found && sha == item.sha && length == item.size)
                     found = true
                     create(item.meta, length, sha)
                 }
                 require(found && unexpected == null)
+                if (digest != null && digest.hexDigest() != item.blob.zipSha256)
+                    throw BackupIssue("A media ZIP changed after upload. Check another backup copy.")
             }
         }
     }

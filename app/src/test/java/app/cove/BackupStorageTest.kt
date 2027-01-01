@@ -20,6 +20,7 @@ class BackupStorageTest {
     private val settings = BackupSettings("", "", "", "", "", false)
     private val input = Uri.parse("content://sample/cove.zip")
     private val output get() = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "42")
+    private lateinit var downloads: DownloadsProvider
     private val bytes = "image".toByteArray()
 
     private fun register(truncated: Boolean = false): Pair<CoveApp, ByteArrayOutputStream> {
@@ -36,7 +37,7 @@ class BackupStorageTest {
         val bag = source.toByteArray()
         shadow.registerInputStream(input, (if (truncated) bag.copyOf(bag.size - 8) else bag).inputStream())
         val out = ByteArrayOutputStream()
-        shadow.setNextDatabaseIdForInserts(41)
+        downloads = DownloadsProvider.install(42)
         shadow.registerOutputStream(output, out)
         shadow.registerInputStreamSupplier(output) { out.toByteArray().inputStream() }
         return app to out
@@ -48,7 +49,7 @@ class BackupStorageTest {
         assertEquals(VerifiedZip(1, bytes.size.toLong(), false), verified)
         assertTrue(app.library.entries.value.isEmpty())
         assertEquals(0, out.size())
-        assertTrue(Shadows.shadowOf(app.contentResolver).deletedUris.isEmpty())
+        assertTrue(downloads.deleted.isEmpty())
     }
 
     @Test fun verifyRejectsTruncatedZipWithoutWritingFiles() {
@@ -56,7 +57,7 @@ class BackupStorageTest {
         assertThrows(Exception::class.java) { BackupJobs.verifyZip(app, settings, input, "", { true }) {} }
         assertTrue(app.library.entries.value.isEmpty())
         assertEquals(0, out.size())
-        assertTrue(Shadows.shadowOf(app.contentResolver).deletedUris.isEmpty())
+        assertTrue(downloads.deleted.isEmpty())
     }
 
     @Test fun verifyEncryptedAppDataNeverAppliesItAndRequiresCorrectPassword() {
@@ -69,6 +70,65 @@ class BackupStorageTest {
             BackupSettings("","","","",password,true),input,"",{true}) {}
         assertThrows(Exception::class.java) { verify("wrong-password") }
         assertEquals(VerifiedZip(0,0,true),verify(key))
+        assertEquals(0,out.size())
+        assertTrue(app.library.entries.value.isEmpty())
+    }
+
+    @Test fun encryptedZipSelectionRestoresOnlyTheChosenFile() {
+        val (app, out) = register()
+        val password = "temporary-password"
+        val encrypted = BackupSettings("","","","",password,true)
+        val stream = ByteArrayOutputStream()
+        val items = listOf("lake", "hill", "cliffs").map { name ->
+            BackupItem(JSONObject().put("name","$name.jpg").put("creator","Sam"),name.length.toLong(),
+                fingerprint(name.byteInputStream()).first) { name.byteInputStream() }
+        }
+        BackupArchive(password).write(stream,items,JSONObject().put("settings","never apply this"))
+        val zip = Uri.parse("content://sample/encrypted.zip")
+        Shadows.shadowOf(app.contentResolver).registerInputStreamSupplier(zip) { stream.toByteArray().inputStream() }
+        val index = BackupJobs.browseZip(app,encrypted,zip,"",{true}) {}
+        assertEquals(3,index.rows.size)
+        assertTrue(index.rows[1].matches("sam"))
+        assertEquals(0,out.size())
+        assertTrue(app.library.entries.value.isEmpty())
+        val result = BackupJobs.restoreZipSelection(app,encrypted,index,listOf(index.rows[1]),{true}) {}
+        assertEquals("Restored 1 file to Downloads/Cove/Restored.",result)
+        assertEquals("hill",out.toString("UTF-8"))
+        assertEquals(1,app.library.entries.value.size)
+        assertEquals("Sam",app.library.entries.value.single().creator)
+    }
+
+    @Test fun substitutionOfUnselectedBytesAlsoAbortsAndDiscardsPendingFiles() {
+        val (app, _) = register()
+        fun makeZip(text: String): ByteArray {
+            val stream = ByteArrayOutputStream()
+            val items = listOf("pick",text).map { name ->
+                BackupItem(JSONObject().put("name","$name.jpg"),name.length.toLong(),
+                    fingerprint(name.byteInputStream()).first) { name.byteInputStream() }
+            }
+            BackupArchive("").write(stream,items)
+            return stream.toByteArray()
+        }
+        var current = makeZip("first")
+        val zip = Uri.parse("content://sample/replaced.zip")
+        val resolver = Shadows.shadowOf(app.contentResolver)
+        resolver.registerInputStreamSupplier(zip) { current.inputStream() }
+        val catalog = BackupJobs.browseZip(app,settings,zip,"",{true}) {}
+        val row = catalog.rows.first()
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupJobs.restoreZipSelection(app,settings,catalog,listOf(row,row),{true}) {}
+        }
+        current = makeZip("other")
+        assertThrows(BackupIssue::class.java) {
+            BackupJobs.restoreZipSelection(app,settings,catalog,listOf(row),{true}) {}
+        }
+        assertTrue(app.library.entries.value.isEmpty())
+        assertTrue(output in downloads.deleted)
+    }
+
+    @Test fun corruptZipNeverReachesPreview() {
+        val (app, out) = register(truncated = true)
+        assertThrows(Exception::class.java) { BackupJobs.browseZip(app,settings,input,"",{true}) {} }
         assertEquals(0,out.size())
         assertTrue(app.library.entries.value.isEmpty())
     }
@@ -89,7 +149,7 @@ class BackupStorageTest {
         val (app, _) = register(truncated = true)
         assertThrows(Exception::class.java) { BackupJobs.restore(app, settings, input, "", { true }) {} }
         assertTrue(app.library.entries.value.isEmpty())
-        assertTrue(Shadows.shadowOf(app.contentResolver).deletedUris.contains(output))
+        assertTrue(output in downloads.deleted)
     }
 
     @Test fun webDavAcceptsOnlyFilesInSelectedHttpsFolder() {

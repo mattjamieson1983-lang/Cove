@@ -7,6 +7,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
+
+// AndroidX edit(commit = true) discards the result. A failed durable write must fail the operation.
+@android.annotation.SuppressLint("UseKtx")
+internal inline fun SharedPreferences.commitChecked(changes: SharedPreferences.Editor.() -> Unit) {
+    val editor = edit()
+    editor.changes()
+    check(editor.commit())
+}
 
 internal const val ACTION_BACKUPS = "app.cove.gallery.OPEN_BACKUPS"
 internal const val ALERTS_ENABLED = "failureAlerts"
@@ -24,15 +33,23 @@ internal enum class DailyTask(
         context.getSystemService(NotificationManager::class.java)?.cancel(notification)
     }
 
-    fun success(app: CoveApp, message: String, edit: SharedPreferences.Editor = app.backupPreferences.edit()) {
-        edit.putLong(checked,System.currentTimeMillis()).putString(outcome,message).remove(failed).apply()
+    fun success(app: CoveApp, message: String, extra: SharedPreferences.Editor.() -> Unit = {}) {
+        app.backupPreferences.edit {
+            extra()
+            putLong(checked, System.currentTimeMillis())
+            putString(outcome, message)
+            remove(failed)
+        }
         clear(app)
     }
 
     fun failure(app: CoveApp, error: Exception) {
         val prefs = app.backupPreferences
         val first = !prefs.contains(failed)
-        prefs.edit().putLong(failed,System.currentTimeMillis()).putString(outcome,error.backupMessage()).apply()
+        prefs.edit {
+            putLong(failed,System.currentTimeMillis())
+            putString(outcome,error.backupMessage())
+        }
         if (!first || !prefs.getBoolean(ALERTS_ENABLED,false)) return
         val manager = app.getSystemService(NotificationManager::class.java) ?: return
         if (!manager.areNotificationsEnabled()) return

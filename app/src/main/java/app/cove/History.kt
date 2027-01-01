@@ -185,7 +185,7 @@ fun Details(item: Transfer, downloads: Downloads, close: () -> Unit, again: () -
         value = withContext(Dispatchers.IO) { downloads.files(item.id) }
     }
     var confirm by rememberSaveable { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberExpandedSheetState(),
         containerColor = colors.surface) {
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 22.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             item {

@@ -10,7 +10,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.webkit.MimeTypeMap
-import org.json.JSONObject
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import java.io.*
 import java.net.URI
 import java.security.DigestOutputStream
@@ -26,6 +27,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 data class RestoredMedia(val file: SavedFile, val metadata: JSONObject, val size: Long, val sha256: String)
 
@@ -49,7 +51,7 @@ internal class BackupSettings(
         if (includeState && password.isEmpty())
             throw BackupIssue("Protect private links and settings with an archive passphrase.")
         if (remote) davLocation(endpoint, "backup.zip")
-        else if (tree.isEmpty() || !DocumentsContract.isTreeUri(Uri.parse(tree)))
+        else if (tree.isEmpty() || !DocumentsContract.isTreeUri(tree.toUri()))
             throw BackupIssue("Choose a backup folder first.")
     }
 }
@@ -129,7 +131,7 @@ private fun CoveApp.saveBackup(
 ): String {
     settings.checkExport()
     val items = entries.map { entry ->
-        BackupItem(entry.json(), entry.size, entry.sha256) { openBackup(Uri.parse(entry.uri)) }
+        BackupItem(entry.json(), entry.size, entry.sha256) { openBackup(entry.uri.toUri()) }
     }
     if (items.isEmpty() && state == null && !settings.incremental) throw BackupIssue("There are no library files to back up.")
     if (items.any { it.sha256.isEmpty() }) throw BackupIssue("Verify the library before backing up older files.")
@@ -139,8 +141,10 @@ private fun CoveApp.saveBackup(
         val result = IncrementalBackup(settings.folder(this), settings.password, active, status)
             .save(items, state, previous)
         if (!active()) throw InterruptedIOException()
-        check(backupPreferences.edit().putString(key, result.name)
-            .putString("lastSummary", "${result.uploaded} uploaded · ${result.reused} reused").commit())
+        backupPreferences.commitChecked {
+            putString(key, result.name)
+            putString("lastSummary", "${result.uploaded} uploaded · ${result.reused} reused")
+        }
         return result.name
     }
     val filename = backupName()
@@ -160,7 +164,7 @@ private fun CoveApp.saveBackup(
         dav.read(::verify)
         return filename
     }
-    val tree = Uri.parse(settings.tree)
+    val tree = settings.tree.toUri()
     require(tree.scheme == "content")
     val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
     val file = checkNotNull(DocumentsContract.createDocument(contentResolver, dir, "application/zip", filename))
@@ -184,9 +188,10 @@ internal fun CoveApp.restoreBackup(
     input: InputStream?, settings: BackupSettings, active: () -> Boolean, status: (String) -> Unit,
     snapshot: String = "", repair: Boolean = false, folder: BackupFolder? = null,
     selection: List<SnapshotChoice>? = null,
-    incoming: Map<String, List<SnapshotChoice>>? = null
+    incoming: Map<String, List<SnapshotChoice>>? = null, fullCatalog: FullZipCatalog? = null
 ): String {
-    require(selection == null || (settings.incremental && !repair))
+    require(selection == null || !repair)
+    require((fullCatalog != null) == (!settings.incremental && selection != null))
     require(incoming == null || (settings.incremental && selection == null && !repair && !settings.includeState))
     val targets = if (repair) library.entries.value.filter {
         it.health in listOf("Missing", "Changed") && it.sha256.isNotBlank()
@@ -237,20 +242,23 @@ internal fun CoveApp.restoreBackup(
                 vault.restoreSelected(snapshot, selection, ::stage)
                 null
             }
+        } else if (fullCatalog != null) {
+            archive.readSelected(checkNotNull(input),fullCatalog,checkNotNull(selection),::stage)
+            null
         } else {
             require(!repair)
             archive.read(checkNotNull(input), createPending = ::stage)
         }
         pending.forEachIndexed { index, media ->
             status("Verifying file ${index + 1} of ${pending.size}")
-            val actual = openBackup(Uri.parse(media.file.uri)).use { fingerprint(it) { !active() } }
+            val actual = openBackup(media.file.uri.toUri()).use { fingerprint(it) { !active() } }
             if (actual.first != media.sha256 || actual.second != media.size)
                 throw BackupIssue("A restored file failed verification.")
         }
         if (!active()) throw InterruptedIOException()
         val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
         pending.forEach {
-            check(contentResolver.update(Uri.parse(it.file.uri), values, null, null) == 1)
+            check(contentResolver.update(it.file.uri.toUri(), values, null, null) == 1)
         }
         if (targets != null) {
             val count = library.repairBatch(pending, targets)
@@ -258,7 +266,7 @@ internal fun CoveApp.restoreBackup(
         }
         library.restoreBatch(pending)
     } catch (error: Exception) {
-        pending.forEach { runCatching { contentResolver.delete(Uri.parse(it.file.uri), null, null) } }
+        pending.forEach { runCatching { contentResolver.delete(it.file.uri.toUri(), null, null) } }
         throw error
     }
     val media = when (pending.size) {
@@ -332,7 +340,7 @@ object BackupJobs {
         require(selection.isEmpty() || entries.size == selection.size)
         val state = if (settings.includeState) backupState(app) else null
         val filename = app.saveBackup(settings, entries, state, active, status)
-        if (settings.remote && !settings.incremental) app.backupPreferences.edit().putString("lastRemote", filename).apply()
+        if (settings.remote && !settings.incremental) app.backupPreferences.edit { putString("lastRemote", filename) }
         filename
     }
 
@@ -367,6 +375,23 @@ object BackupJobs {
         IncrementalBackup(settings.folder(app), settings.password, active) {}.browse(snapshot)
     }
 
+    internal fun browseZip(app: CoveApp, settings: BackupSettings, local: Uri?, remote: String,
+        active: () -> Boolean, status: (String) -> Unit): FullZipCatalog = exclusive {
+        require(!settings.incremental)
+        val archive = BackupArchive(settings.password,active) { i,n -> status("Checking file $i of $n") }
+        fun browse(input: InputStream) = archive.catalog(input,local,remote)
+        if (local != null) app.openBackup(local).use(::browse)
+        else DavTarget(settings,remote).read(::browse)
+    }
+
+    internal fun restoreZipSelection(app: CoveApp, settings: BackupSettings, archive: FullZipCatalog,
+        rows: List<SnapshotChoice>, active: () -> Boolean, status: (String) -> Unit): String = exclusive {
+        require(!settings.incremental && rows.isNotEmpty())
+        fun save(input: InputStream) = app.restoreBackup(input,settings,active,status,selection=rows,fullCatalog=archive)
+        if (archive.document != null) app.openBackup(archive.document).use(::save)
+        else DavTarget(settings,archive.remoteName).read(::save)
+    }
+
     internal fun restoreSelected(app: CoveApp, settings: BackupSettings, snapshot: String,
         selection: List<SnapshotChoice>, active: () -> Boolean, status: (String) -> Unit) = exclusive {
         app.restoreBackup(null, settings, active, status, snapshot, selection = selection)
@@ -384,13 +409,14 @@ object BackupJobs {
     }
 
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {
-        val edit = app.backupPreferences.edit().remove("signature").remove("lastCheck").remove(DailyTask.BACKUP.failed)
-        if (settings == null) edit.remove("schedule").remove("outcome")
-        else {
-            settings.checkExport()
-            edit.putString("schedule", ScheduleKey.store(settings)).putString("outcome", "Waiting for the next check.")
+        app.backupPreferences.commitChecked {
+            remove("signature").remove("lastCheck").remove(DailyTask.BACKUP.failed)
+            if (settings == null) remove("schedule").remove("outcome")
+            else {
+                settings.checkExport()
+                putString("schedule", ScheduleKey.store(settings)).putString("outcome", "Waiting for the next check.")
+            }
         }
-        check(edit.commit())
         DailyTask.BACKUP.clear(app)
         Maintenance.schedule(app)
     }
@@ -435,10 +461,10 @@ object BackupJobs {
                 }
                 if (!running()) return@exclusive
                 val name = app.saveBackup(settings, entries, state, running) {}
-                if (running()) DailyTask.BACKUP.success(app, (outcome + " Saved $name").trim(),
-                    prefs.edit().putString("signature", signature).apply {
-                        if (settings.remote && !settings.incremental) putString("lastRemote", name)
-                    })
+                if (running()) DailyTask.BACKUP.success(app, (outcome + " Saved $name").trim()) {
+                    putString("signature", signature)
+                    if (settings.remote && !settings.incremental) putString("lastRemote", name)
+                }
             }
         } catch (error: Exception) {
             if (active() && prefs.getString("schedule", null) == schedule)

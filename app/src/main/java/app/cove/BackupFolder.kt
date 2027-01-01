@@ -5,16 +5,17 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.Xml
+import androidx.core.net.toUri
+import java.io.*
 import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.MediaType.Companion.toMediaType
 import org.xmlpull.v1.XmlPullParser
-import java.io.*
 
 internal fun BackupSettings.folder(context: Context): BackupFolder =
-    if (remote) WebDavFolder(this) else TreeFolder(context, Uri.parse(tree))
+    if (remote) WebDavFolder(this) else TreeFolder(context, tree.toUri())
 
 internal fun BackupSettings.snapshotKey(): String {
     val location = if (remote) endpoint.trimEnd('/') + "\n" + username else tree

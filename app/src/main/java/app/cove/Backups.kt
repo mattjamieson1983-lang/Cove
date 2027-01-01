@@ -9,6 +9,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -20,18 +25,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 
 internal enum class BackupMode(val label: String) { FULL("Full ZIP"), SNAPSHOT("Incremental"), SYNC("Sync") }
 
 @Composable
-private fun SecretField(label: String, value: String, change: (String) -> Unit) {
-    OutlinedTextField(value, { change(it.take(512)) }, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(label) }, visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+private fun SecretField(label: String, state: TextFieldState) {
+    OutlinedSecureTextField(state, Modifier.fillMaxWidth(), label = { Text(label) },
+        inputTransformation = InputTransformation.maxLengthReject(512),
+        textObfuscationMode = TextObfuscationMode.Hidden)
 }
 
 @Composable
@@ -45,9 +51,11 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var remote by remember { mutableStateOf(false) }
     var endpoint by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
-    var secret by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var repeatPassword by remember { mutableStateOf("") }
+    // Credentials must not enter saved instance state.
+    val secret = remember { TextFieldState() }
+    val passphrase = remember { TextFieldState() }
+    val confirmation = remember { TextFieldState() }
+    val password = passphrase.text.toString()
     var includeState by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(BackupMode.FULL) }
     val sync = mode == BackupMode.SYNC
@@ -61,6 +69,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var choosing by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf(emptyList<SnapshotChoice>()) }
+    var zipCatalog by remember { mutableStateOf<FullZipCatalog?>(null) }
     var storage by remember { mutableStateOf<StorageReview?>(null) }
     var remoteName by remember { mutableStateOf(prefs.getString("lastRemote", "").orEmpty()) }
     var scheduled by remember { mutableStateOf(prefs.contains("schedule")) }
@@ -71,11 +80,17 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
     val protected = password.isNotEmpty()
-    val validPassword = !protected || (password.length >= 12 && password == repeatPassword)
+    LaunchedEffect(protected) {
+        if (!protected) {
+            includeState = false
+            confirmation.clearText()
+        }
+    }
+    val validPassword = !protected || (password.length >= 12 && password == confirmation.text.toString())
     val exportable = (if (remote) endpoint.isNotBlank() else tree.isNotBlank()) &&
         validPassword && (!includeState || protected) && (files.isNotEmpty() || includeState)
     val settings = BackupSettings(if (remote) "" else tree, if (remote) endpoint.trim() else "",
-        if (remote) username else "", if (remote) secret else "", password, !sync && includeState,
+        if (remote) username else "", if (remote) secret.text.toString() else "", password, protected && !sync && includeState,
         incremental || sync, incremental && autoRepair, incremental && fresh)
     val ready = if (remote) endpoint.isNotBlank() else tree.isNotBlank()
     val key = remember(remote, tree, endpoint, username) { settings.snapshotKey() }
@@ -86,7 +101,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     }
 
     fun launch(action: String, document: Uri? = null, selection: List<SnapshotChoice> = emptyList(),
-        reviewed: SyncPlan? = null) {
+        reviewed: SyncPlan? = null, archive: FullZipCatalog? = null) {
         if (work != null) return
         status = "Preparing…"
         failed = false
@@ -142,6 +157,15 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             if (rows.isEmpty()) "This snapshot contains no media." else ""
                         }
                         "restoreSelected" -> BackupJobs.restoreSelected(app, settings, snapshot.trim(), selection, active, update)
+                        "chooseZip" -> {
+                            val index = BackupJobs.browseZip(app,settings,document,remoteName.trim(),active,update)
+                            if (index.rows.isEmpty()) "This archive has no media to select." else {
+                                withContext(Dispatchers.Main) { zipCatalog = index }
+                                ""
+                            }
+                        }
+                        "restoreZipSelection" -> BackupJobs.restoreZipSelection(app,settings,checkNotNull(archive),
+                            selection,active,update)
                         "verifyZip" -> {
                             val summary = BackupJobs.verifyZip(app, settings, document, remoteName.trim(), active, update)
                             val size = Formatter.formatShortFileSize(app, summary.bytes)
@@ -188,7 +212,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 app.contentResolver.takePersistableUriPermission(uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 tree = uri.toString()
-                prefs.edit().putString("tree", tree).apply()
+                prefs.edit { putString("tree", tree) }
             } catch (_: SecurityException) {
                 app.message("Cove needs persistent read and write access to verify backups.")
             }
@@ -199,6 +223,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     }
     val verifyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) launch("verifyZip", uri)
+    }
+    val browsePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) launch("chooseZip",uri)
     }
     val leave: () -> Unit = { if (work == null) back() else confirm = "cancel" }
     BackHandler(enabled = work != null, onBack = leave)
@@ -234,17 +261,18 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Choices(listOf(false, true), remote, { if (it) "WebDAV" else "Folder" }) { remote = it }
         if (remote) {
             OutlinedTextField(endpoint, {
-                if (endpoint != it) { username = ""; secret = "" }
+                if (endpoint != it) { username = ""; secret.clearText() }
                 endpoint = it.take(2048)
             }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("HTTPS folder address") },
                 placeholder = { Text("https://nas.example.org/backups/") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
             OutlinedTextField(username, { username = it.take(256) }, Modifier.fillMaxWidth(),
                 label = { Text("WebDAV username") }, singleLine = true)
-            SecretField("WebDAV app password", secret) { secret = it }
+            SecretField("WebDAV app password", secret)
+            LocalNetworkOption()
         } else {
             OptionRow(Icons.Outlined.FolderOpen, if (sync) "Choose sync folder" else "Choose backup folder",
-                if (tree.isBlank()) "Device, SD card or cloud provider" else Uri.parse(tree).lastPathSegment.orEmpty()) {
+                if (tree.isBlank()) "Device, SD card or cloud provider" else tree.toUri().lastPathSegment.orEmpty()) {
                 folderPicker.launch(null)
             }
         }
@@ -253,12 +281,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Text(if (sync) "Sync requires a shared passphrase of at least 12 characters. Keep a copy somewhere safe."
             else "Use a unique passphrase for AES-256 encryption. Keep it somewhere safe. " +
             "Leave it blank to export an unencrypted ZIP.", color = colors.onSurfaceVariant)
-        SecretField(if (sync) "Sync passphrase" else "Archive passphrase", password) {
-            password = it
-            if (it.isEmpty()) { includeState = false; repeatPassword = "" }
-        }
+        SecretField(if (sync) "Sync passphrase" else "Archive passphrase", passphrase)
         if (protected) {
-            SecretField(if (sync) "Repeat passphrase" else "Repeat for export", repeatPassword) { repeatPassword = it }
+            SecretField(if (sync) "Repeat passphrase" else "Repeat for export", confirmation)
             if (!validPassword) Text(if (sync) "Enter the same 12 or more characters twice." else "For export, enter the same 12 or more characters twice.",
                 color = colors.onSurfaceVariant)
         }
@@ -330,6 +355,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 }
             } else if (remote) OutlinedTextField(remoteName, { remoteName = it.take(180) },
                 Modifier.fillMaxWidth(), singleLine = true, label = { Text("Backup file name") })
+            if (!incremental) OutlinedButton({ confirm = "chooseZip" }, Modifier.fillMaxWidth(),
+                enabled = !remote || (ready && remoteName.isNotBlank())) { Text("Choose files to restore") }
             if (!incremental) OutlinedButton({ confirm = "verifyZip" }, Modifier.fillMaxWidth(),
                 enabled = !remote || (ready && remoteName.isNotBlank())) {
                 Text(if (remote) "Verify WebDAV ZIP" else "Choose ZIP to verify")
@@ -357,6 +384,12 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             },
             dismissButton = { TextButton({ plan = null }) { Text("Cancel") } })
     }
+    if (work == null) zipCatalog?.let { zip ->
+        SnapshotPicker(zip.rows, close = { zipCatalog = null }, fullZip = true) { selectedRows ->
+            zipCatalog = null
+            launch("restoreZipSelection",selection = selectedRows,archive = zip)
+        }
+    }
     if (catalog.isNotEmpty() && work == null) SnapshotPicker(catalog, close = { catalog = emptyList() }) { selection ->
         catalog = emptyList()
         launch("restoreSelected", selection = selection)
@@ -369,6 +402,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         } }, confirmButton = { TextButton({ choosing = false }) { Text("Close") } })
     if (confirm.isNotEmpty()) {
         val prompt = when (confirm) {
+            "chooseZip" -> "Browse a full backup?" to
+                "Cove checks the entire ZIP before listing files. Restoring a selection reads the archive a second time. Cloud backups may use significant data. App settings stay unchanged."
             "reviewStorage" -> "Review backup storage?" to
                 "Cove will read all snapshot and sync records in this folder. They must share a passphrase. A remote review can use data. No files are added, changed or removed."
             "retryBackup" -> "Retry daily backup?" to
@@ -402,6 +437,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 when {
                     action == "cancel" -> work?.cancel()
                     action == "verifyZip" && !remote -> verifyPicker.launch(arrayOf("application/zip", "application/octet-stream"))
+                    action == "chooseZip" && !remote -> browsePicker.launch(arrayOf("application/zip", "application/octet-stream"))
                     action == "restore" && !remote && !incremental -> filePicker.launch(arrayOf("application/zip", "application/octet-stream"))
                     else -> launch(action)
                 }

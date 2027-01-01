@@ -1,6 +1,6 @@
 package app.cove
 
-import android.net.Uri
+import androidx.core.net.toUri
 import java.io.InterruptedIOException
 
 /** No mutable central index. Each device publishes a new encrypted batch after all its
@@ -86,7 +86,7 @@ internal object MediaSync {
         }
         if (plan.upload.isNotEmpty()) {
             val items = plan.upload.map { entry ->
-                BackupItem(entry.json(), entry.size, entry.sha256) { app.openBackup(Uri.parse(entry.uri)) }
+                BackupItem(entry.json(), entry.size, entry.sha256) { app.openBackup(entry.uri.toUri()) }
             }
             try {
                 IncrementalBackup(folder, settings.password, active, status).save(items, null, null, sync = true)
@@ -102,14 +102,15 @@ internal object MediaSync {
         BackupJobs.exclusive { transfer(app, settings, plan, active, status) }
 
     fun schedule(app: CoveApp, settings: BackupSettings?) {
-        val edit = app.backupPreferences.edit().remove("syncTime").remove(DailyTask.SYNC.failed)
-        if (settings == null) edit.remove("syncSchedule").remove("syncOutcome")
-        else {
-            checkSettings(settings)
-            edit.putString("syncSchedule", ScheduleKey.store(settings))
-                .putString("syncOutcome", "Waiting for the first daily sync.")
+        app.backupPreferences.commitChecked {
+            remove("syncTime").remove(DailyTask.SYNC.failed)
+            if (settings == null) remove("syncSchedule").remove("syncOutcome")
+            else {
+                checkSettings(settings)
+                putString("syncSchedule", ScheduleKey.store(settings))
+                    .putString("syncOutcome", "Waiting for the first daily sync.")
+            }
         }
-        check(edit.commit())
         DailyTask.SYNC.clear(app)
         Maintenance.schedule(app)
     }

@@ -6,7 +6,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
-import android.net.Uri
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.InputStream
@@ -55,7 +56,7 @@ internal fun fingerprint(input: InputStream, cancelled: () -> Boolean = { false 
 }
 
 private fun differenceHash(image: Bitmap): Long {
-    val scaled = Bitmap.createScaledBitmap(image, 9, 8, true)
+    val scaled = image.scale(9, 8, filter = true)
     var hash = 0L
     for (row in 0..7) for (col in 0..7) {
         if (scaled.getColor(col, row).luminance() > scaled.getColor(col + 1, row).luminance())
@@ -115,7 +116,7 @@ data class LibraryEntry(
     val collection get() = info.optString("collection")
     val favorite get() = info.optBoolean("favorite")
     val imageHash get() = info.optString("imageHash").toLongOrNull()
-    val host get() = Uri.parse(source).host.orEmpty()
+    val host get() = source.toUri().host.orEmpty()
     val date get() = day(created)
     val damaged get() = health == "Changed" || health == "Missing" || health == "Unavailable"
     fun json() = JSONObject(metadata).put("name", name).put("type", type)
@@ -180,7 +181,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
         if (readEntries(0) != review.before)
             throw BackupIssue("Your library changed during review. Scan the folder again.")
         for ((file, originals) in review.matches) {
-            require(Uri.parse(file.uri).scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
+            require(file.uri.toUri().scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
             for (original in originals) {
                 require(original.sha256 == file.sha256 && original.size == file.size)
                 val now = System.currentTimeMillis()
@@ -195,7 +196,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
             }
         }
         if (addNew) review.additions.forEach { file ->
-            require(Uri.parse(file.uri).scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
+            require(file.uri.toUri().scheme == "content" && file.sha256.matches(Regex("[0-9a-f]{64}")))
             insert(file)
         }
     }
@@ -208,7 +209,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
         var count = 0
         transaction {
             for (item in items) {
-                require(Uri.parse(item.file.uri).scheme == "content")
+                require(item.file.uri.toUri().scheme == "content")
                 for (entry in targets.getValue(item.sha256)) {
                     require(entry.size == item.size && entry.sha256 == item.sha256 && entry.sha256.isNotEmpty())
                     val now = System.currentTimeMillis()
@@ -237,7 +238,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
             for (key in listOf("width","height","durationMs","bitrate","orientation"))
                 meta.put(key, incoming.optLong(key).coerceAtLeast(0))
             val now = System.currentTimeMillis()
-            require(Uri.parse(item.file.uri).scheme == "content" && item.sha256.matches(Regex("[0-9a-f]{64}")))
+            require(item.file.uri.toUri().scheme == "content" && item.sha256.matches(Regex("[0-9a-f]{64}")))
             insert(LibraryEntry(0, item.file.uri, item.file.name, item.file.type, item.size, item.sha256,
                 safeSource(incoming.optString("source")), incoming.optLong("created", now).coerceIn(0, now),
                 "{}", meta.toString(), "Verified", now))
@@ -263,7 +264,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
                 val values = ContentValues()
                 var observed: Pair<String, Long>? = null
                 val state = try {
-                    val uri = Uri.parse(e.uri)
+                    val uri = e.uri.toUri()
                     require(uri.scheme == "content")
                     val measurement = checkNotNull(context.contentResolver.openInputStream(uri)).use { fingerprint(it, cancelled) }
                     observed = measurement
@@ -298,7 +299,7 @@ class Library(private val context: Context, private val db: SQLiteDatabase) {
         entries.value.firstOrNull { e ->
             e.sha256 == sha && e.source.isNotEmpty() && !e.damaged && JSONObject(e.settings).optString("destination") == destination &&
                 runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(e.uri))?.use { fingerprint(it, cancelled).first } == sha
+                    context.contentResolver.openInputStream(e.uri.toUri())?.use { fingerprint(it, cancelled).first } == sha
                 }.getOrDefault(false)
         }
 }
