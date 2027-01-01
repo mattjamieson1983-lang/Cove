@@ -126,7 +126,7 @@ internal fun backupName(): String {
 }
 
 private fun CoveApp.saveBackup(
-    settings: BackupSettings, entries: List<LibraryEntry>, state: JSONObject?,
+    settings: BackupSettings, entries: List<LibraryEntry>, state: JSONObject?, wholeLibrary: Boolean,
     active: () -> Boolean, status: (String) -> Unit
 ): String {
     settings.checkExport()
@@ -137,14 +137,15 @@ private fun CoveApp.saveBackup(
     if (items.any { it.sha256.isEmpty() }) throw BackupIssue("Verify the library before backing up older files.")
     if (settings.incremental) {
         val key = settings.snapshotKey()
-        val previous = if (settings.fresh) null else backupPreferences.getString(key, null)
+        val previous = when {
+            settings.fresh -> null
+            wholeLibrary -> backupPreferences.getString(key,null)
+            else -> backupPreferences.getString(key,null) ?: backupPreferences.latestSnapshot(key)
+        }
         val result = IncrementalBackup(settings.folder(this), settings.password, active, status)
             .save(items, state, previous)
         if (!active()) throw InterruptedIOException()
-        backupPreferences.commitChecked {
-            putString(key, result.name)
-            putString("lastSummary", "${result.uploaded} uploaded · ${result.reused} reused")
-        }
+        backupPreferences.recordSnapshot(key,result,wholeLibrary)
         return result.name
     }
     val filename = backupName()
@@ -339,7 +340,7 @@ object BackupJobs {
         val entries = if (selection.isEmpty()) all else all.filter { it.id in selection }
         require(selection.isEmpty() || entries.size == selection.size)
         val state = if (settings.includeState) backupState(app) else null
-        val filename = app.saveBackup(settings, entries, state, active, status)
+        val filename = app.saveBackup(settings, entries, state, selection.isEmpty(), active, status)
         if (settings.remote && !settings.incremental) app.backupPreferences.edit { putString("lastRemote", filename) }
         filename
     }
@@ -410,7 +411,7 @@ object BackupJobs {
 
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {
         app.backupPreferences.commitChecked {
-            remove("signature").remove("lastCheck").remove(DailyTask.BACKUP.failed)
+            remove("signature").remove(SCHEDULED_SNAPSHOT).remove("lastCheck").remove(DailyTask.BACKUP.failed)
             if (settings == null) remove("schedule").remove("outcome")
             else {
                 settings.checkExport()
@@ -452,7 +453,8 @@ object BackupJobs {
                 entries.forEach { digest.update(it.json().toString().toByteArray()) }
                 state?.let { digest.update(it.toString().toByteArray()) }
                 val signature = digest.hexDigest()
-                val unchanged = signature == prefs.getString("signature", null)
+                val unchanged = if (settings.incremental) prefs.dailySnapshotUnchanged(signature,previous)
+                    else signature == prefs.getString("signature", null)
                 val available = !settings.incremental || (previous != null &&
                     (!unchanged || IncrementalBackup(settings.folder(app),settings.password,running,{}).available(previous)))
                 if (unchanged && available) {
@@ -460,9 +462,10 @@ object BackupJobs {
                     return@exclusive
                 }
                 if (!running()) return@exclusive
-                val name = app.saveBackup(settings, entries, state, running) {}
+                val name = app.saveBackup(settings, entries, state, true, running) {}
                 if (running()) DailyTask.BACKUP.success(app, (outcome + " Saved $name").trim()) {
                     putString("signature", signature)
+                    if (settings.incremental) putString(SCHEDULED_SNAPSHOT,name)
                     if (settings.remote && !settings.incremental) putString("lastRemote", name)
                 }
             }

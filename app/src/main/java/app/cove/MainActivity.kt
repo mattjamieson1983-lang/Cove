@@ -525,7 +525,7 @@ fun OptionRow(icon: ImageVector, title: String, subtitle: String, click: () -> U
 
 @Composable
 fun PageHeader(title: String, back: () -> Unit) {
-    Row(Modifier.height(76.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.heightIn(min = 76.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         Text(title, Modifier.padding(start = 6.dp), fontSize = 25.sp, fontWeight = FontWeight.SemiBold,
             letterSpacing = (-.6).sp)

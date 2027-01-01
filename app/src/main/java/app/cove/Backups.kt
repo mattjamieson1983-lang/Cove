@@ -70,6 +70,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var snapshot by remember { mutableStateOf("") }
     var catalog by remember { mutableStateOf(emptyList<SnapshotChoice>()) }
     var zipCatalog by remember { mutableStateOf<FullZipCatalog?>(null) }
+    var coverage by remember { mutableStateOf<SnapshotCoverage?>(null) }
     var storage by remember { mutableStateOf<StorageReview?>(null) }
     var remoteName by remember { mutableStateOf(prefs.getString("lastRemote", "").orEmpty()) }
     var scheduled by remember { mutableStateOf(prefs.contains("schedule")) }
@@ -95,7 +96,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     val ready = if (remote) endpoint.isNotBlank() else tree.isNotBlank()
     val key = remember(remote, tree, endpoint, username) { settings.snapshotKey() }
     LaunchedEffect(key, incremental) {
-        snapshot = prefs.getString(key, "").orEmpty()
+        snapshot = prefs.latestSnapshot(key)
         snapshots = emptyList()
         fresh = false
     }
@@ -113,6 +114,18 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 val update: (String) -> Unit = { text -> status = text }
                 status = withContext(Dispatchers.IO) {
                     when (action) {
+                        "coverage" -> {
+                            val report = BackupJobs.exclusive {
+                                val records = app.library.entries.value
+                                val result = IncrementalBackup(settings.folder(app),settings.password,active,update)
+                                    .coverage(snapshot.trim(),records)
+                                if (app.library.entries.value !== records)
+                                    throw BackupIssue("The library changed during review. Try again.")
+                                result
+                            }
+                            withContext(Dispatchers.Main) { coverage = report }
+                            ""
+                        }
                         "reviewStorage" -> {
                             val report = BackupJobs.exclusive {
                                 IncrementalBackup(settings.folder(app),settings.password,active,update).reviewStorage()
@@ -345,6 +358,8 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 }
                 OutlinedTextField(snapshot, { snapshot = it.take(120) }, Modifier.fillMaxWidth(),
                     singleLine = true, label = { Text("Snapshot file name") })
+                OutlinedButton({ launch("coverage") }, Modifier.fillMaxWidth(),
+                    enabled = ready && snapshotName.matches(snapshot.trim())) { Text("Compare with library") }
                 OutlinedButton({ launch("browse") }, Modifier.fillMaxWidth(),
                     enabled = ready && snapshotName.matches(snapshot.trim())) { Text("Choose files to restore") }
                 OutlinedButton({ confirm = "verify" }, Modifier.fillMaxWidth(),
@@ -368,6 +383,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Spacer(Modifier.height(20.dp))
     }
 
+    if (work == null) coverage?.let { result -> SnapshotCoverageDialog(result) { coverage = null } }
     if (work == null) storage?.let { result -> StorageReviewDialog(result) { storage = null } }
     if (work == null) plan?.let { reviewed ->
         AlertDialog(onDismissRequest = { plan = null },

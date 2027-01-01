@@ -17,6 +17,45 @@ class ScheduleStatusTest {
     private val prefs get() = app.backupPreferences
     private val manager get() = app.getSystemService(NotificationManager::class.java)!!
 
+    @Test fun partialSnapshotsNeverReplaceTheScheduledRecoveryPoint() {
+        val prefs = app.backupPreferences
+        val key = "snapshot-test"
+        val full = SnapshotResult("all.zip",3,0)
+        val subset = SnapshotResult("one.zip",0,1)
+        assertEquals("",prefs.latestSnapshot(key))
+        prefs.recordSnapshot(key,subset,false)
+        assertNull(prefs.getString(key,null))
+        assertEquals(subset.name,prefs.latestSnapshot(key))
+        prefs.recordSnapshot(key,full,true)
+        prefs.commitChecked {
+            putString("signature","all-items")
+            putString(SCHEDULED_SNAPSHOT,full.name)
+        }
+        prefs.recordSnapshot(key,subset,false)
+        assertEquals(subset.name,prefs.latestSnapshot(key))
+        assertEquals(full.name,prefs.getString(key,null))
+        assertTrue(prefs.dailySnapshotUnchanged("all-items",full.name))
+        assertFalse(prefs.dailySnapshotUnchanged("all-items",subset.name))
+        assertFalse(prefs.dailySnapshotUnchanged("changed",full.name))
+        prefs.recordSnapshot(key,full.copy(name="new.zip"),true)
+        assertEquals("new.zip",prefs.latestSnapshot(key))
+        assertFalse(prefs.dailySnapshotUnchanged("all-items",prefs.getString(key,null)))
+        BackupJobs.schedule(app,null)
+        assertFalse(prefs.contains(SCHEDULED_SNAPSHOT))
+        assertEquals("new.zip",prefs.latestSnapshot(key))
+    }
+
+    @Test fun olderSnapshotsRemainVisibleButCannotSkipTheFirstCompleteDailySave() {
+        val prefs = app.backupPreferences
+        prefs.commitChecked {
+            putString("snapshot-test","earlier.zip")
+            putString("signature","all-items")
+        }
+        assertEquals("earlier.zip",prefs.latestSnapshot("snapshot-test"))
+        assertFalse(prefs.dailySnapshotUnchanged("all-items","earlier.zip"))
+        assertFalse(prefs.dailySnapshotUnchanged("all-items",null))
+    }
+
     @Test fun successRecordsBothCheckpointAndStatus() {
         val task = DailyTask.BACKUP
         task.failure(app, BackupIssue("No access"))

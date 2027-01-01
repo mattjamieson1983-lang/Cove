@@ -36,6 +36,11 @@ class WebDavRoundTrip {
         val other = "different contents under the same name".toByteArray()
         val second = item.copy(size = other.size.toLong(), sha256 = fingerprint(other.inputStream()).first, open = { other.inputStream() })
         val otherRow = row.copy(size = second.size, sha256 = second.sha256)
+        val comparison = peerVault.coverage(next.name,listOf(row.copy(health = "Missing"),otherRow))
+        assertEquals(1,comparison.candidates)
+        assertEquals(1,comparison.matches)
+        assertEquals(1,comparison.gaps)
+        assertEquals(0,comparison.onlyInSnapshot)
         val plan = MediaSync.scan(listOf(otherRow),peer,settings.password,{ true }) {}
         assertEquals(1,plan.downloads)
         assertEquals(1,plan.upload.size)
@@ -62,6 +67,27 @@ class WebDavRoundTrip {
         assertEquals(0,audit.broken)
         assertTrue(audit.knownBytes > 0)
         assertEquals(audit,peerVault.reviewStorage())
+
+        // Exercise both UI save paths against a real HTTPS provider, then reopen the catalog.
+        val app = RuntimeEnvironment.getApplication() as CoveApp
+        val otherFile = otherRow.copy(uri="content://peer/other")
+        val resolver = org.robolectric.Shadows.shadowOf(app.contentResolver)
+        resolver.registerInputStreamSupplier(android.net.Uri.parse(row.uri)) { data.inputStream() }
+        resolver.registerInputStreamSupplier(android.net.Uri.parse(otherFile.uri)) { other.inputStream() }
+        app.library.insert(row)
+        app.library.insert(otherFile)
+        app.library.refresh()
+        val entries = app.library.entries.value
+        assertEquals(2,entries.size)
+        val full = BackupJobs.save(app,settings,emptySet(),{ true }) {}
+        val one = BackupJobs.save(app,settings,setOf(entries.first().id),{ true }) {}
+        val key = settings.snapshotKey()
+        assertEquals(one,app.backupPreferences.latestSnapshot(key))
+        assertEquals(full,app.backupPreferences.getString(key,null))
+        assertEquals(1,peerVault.coverage(one,entries).matches)
+        assertEquals(2,peerVault.coverage(full,entries).matches)
+        assertEquals(2,peerVault.verify(full))
+        assertEquals(1,peerVault.verify(one))
     }
 
     @Test fun selectOneEncryptedFileOnWebDAV() {

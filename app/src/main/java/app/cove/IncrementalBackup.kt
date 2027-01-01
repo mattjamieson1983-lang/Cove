@@ -147,6 +147,42 @@ internal class IncrementalBackup(
         row.choice(i)
     }
 
+    /** Compare recorded identities and storage metadata only. Never open library files or backup media. */
+    fun coverage(name: String, library: List<LibraryEntry>): SnapshotCoverage {
+        checkActive()
+        if (!snapshotName.matches(name)) throw BackupIssue("Choose a Cove snapshot to compare.")
+        status("Checking backup folder…")
+        val before = folder.inventory()
+        if (name !in before) throw BackupIssue("The selected snapshot is missing. Browse snapshots again.")
+        status("Comparing library records…")
+        val files = index(name).first
+        val copies = mutableMapOf<Pair<String,Long>,CopyState>()
+        val descriptors = mutableMapOf<String,Triple<String,Long,Blob>>()
+        for (file in files) {
+            checkActive()
+            val key = file.sha to file.size
+            val blob = file.blob
+            val descriptor = Triple(file.sha,file.size,blob)
+            val previous = descriptors.put(blob.name,descriptor)
+            if (previous != null && previous != descriptor)
+                throw BackupIssue("The snapshot contains conflicting media records. Check another snapshot.")
+            val state = when (before[blob.name]) {
+                null -> CopyState.MISSING
+                -1L -> CopyState.UNKNOWN_SIZE
+                blob.bytes -> CopyState.LISTED
+                else -> CopyState.WRONG_SIZE
+            }
+            val earlier = copies.put(key,state)
+            if (earlier != null && earlier != state)
+                throw BackupIssue("Copies of the same file have different storage status. Verify this snapshot.")
+        }
+        val report = snapshotCoverage(name,library,copies,active)
+        checkActive()
+        if (folder.inventory() != before) throw BackupIssue("The folder changed during review. Try again.")
+        checkActive()
+        return report
+    }
+
     /** Read all indexes, including sync batches. An unreadable index could still
      * reference any object, so never return a partial result. No media is opened. */
     fun reviewStorage(): StorageReview {

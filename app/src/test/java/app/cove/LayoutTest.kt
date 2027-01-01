@@ -203,6 +203,27 @@ class LayoutTest {
         })
     }
 
+    @Test fun coverageScreen() = renderCoverage(392,1f,"snapshot-coverage")
+
+    @Test @Config(qualifiers = "w320dp-h844dp-xxhdpi")
+    fun compactCoverageScreen() = renderCoverage(320,1.7f,"snapshot-coverage-large-text")
+
+    private fun renderCoverage(width: Int, scale: Float, screenshot: String) {
+        val states = listOf(CoverageStatus.REPAIR,CoverageStatus.ABSENT,CoverageStatus.MATCH,CoverageStatus.MATCH)
+        val rows = listOf("River.jpg","Valley.mp4","Lake.png","Island.png").mapIndexed { i, name ->
+            val entry = LibraryEntry(i.toLong(),"content://example/$i",name,"image/png",1234567L,
+                "hash$i","",123,"{}","{}",if (i == 0) "Missing" else "Verified")
+            CoverageRow(entry,states[i])
+        }
+        val report = SnapshotCoverage("cove-snapshot-20261231-153028-760fa9c2.zip",rows,2)
+        render(width,844,screenshot, content = {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,scale)) {
+                CoverageContents(report) {}
+            }
+        })
+    }
+
     @Test fun snapshotSelection() {
         val choices = listOf(
             SnapshotChoice(0, "Morning at Lake Louise.jpg", "", "S. Patel", "Banff", 4281735, "a"),

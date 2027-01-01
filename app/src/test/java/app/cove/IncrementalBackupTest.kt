@@ -51,6 +51,69 @@ class IncrementalBackupTest {
     private fun entry(id: Long, item: BackupItem) = LibraryEntry(id, "content://local/$id",
         item.metadata.getString("name"),"image/jpeg",item.size,item.sha256,"",123,"{}","{}","Verified")
 
+    @Test fun compareRecordedFilesWithoutReadingOrWritingMedia() {
+        val a = item("a.jpg","aa")
+        val b = item("b.jpg","bb")
+        val c = item("c.jpg","cc")
+        val d = item("d.jpg","dd")
+        val e = item("e.jpg","ee")
+        val name = vault.save(listOf(a,a,b,c,d,e),null,null).name
+        val objects = folder.objects()
+        var reads = 0
+        val readOnly = object : BackupFolder by folder {
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                assertTrue(snapshotName.matches(name))
+                reads++
+                folder.read(name,consume)
+            }
+            override fun put(name: String, write: (OutputStream) -> Unit) = error("Read only")
+            override fun inventory() = folder.inventory().toMutableMap().apply {
+                remove(objects[1])
+                put(objects[2],11L)
+                put(objects[3],-1L)
+            }
+        }
+        val library = listOf(entry(1,a).copy(name = "renamed.jpg"),entry(2,a).copy(health = "Missing"),
+            entry(3,a).copy(health = "Changed"),entry(4,a).copy(health = "Unavailable"),
+            entry(5,b),entry(6,c),entry(7,d),entry(8,a).copy(size = 55L),
+            entry(9,a).copy(sha256 = ""),entry(10,item("a.jpg","other bytes")))
+        val result = IncrementalBackup(readOnly,secret,{true}) {}.coverage(name,library)
+        assertEquals(1,reads)
+        assertEquals(4,result.matches)
+        assertEquals(6,result.gaps)
+        assertEquals(9,result.attention)
+        assertEquals(2,result.candidates)
+        assertEquals(1,result.onlyInSnapshot)
+        assertEquals(listOf("MATCH","REPAIR","REPAIR","ACCESS","MISSING","WRONG_SIZE",
+            "UNKNOWN_SIZE","ABSENT","NO_HASH","ABSENT"),result.rows.sortedBy { it.entry.id }.map { it.status.name })
+    }
+
+    @Test fun comparisonRejectsUnstableOrWrongSnapshotAndHandlesAnEmptyLibrary() {
+        val file = item("first.jpg","body")
+        val name = vault.save(listOf(file,file),null,null).name
+        val batch = vault.save(listOf(file),null,null,sync = true).name
+        val library = listOf(entry(1,file))
+        val empty = vault.coverage(name,emptyList())
+        assertTrue(empty.rows.isEmpty())
+        assertEquals(1,empty.onlyInSnapshot)
+        assertThrows(BackupIssue::class.java) { vault.coverage(batch,library) }
+        assertThrows(Exception::class.java) {
+            IncrementalBackup(folder,"a different passphrase",{ true }) {}.coverage(name,library)
+        }
+        var calls = 0
+        val changing = object : BackupFolder by folder {
+            override fun inventory() = if (++calls == 1) folder.inventory() else emptyMap()
+        }
+        assertThrows(BackupIssue::class.java) {
+            IncrementalBackup(changing,secret,{true}) {}.coverage(name,library)
+        }
+        assertThrows(InterruptedIOException::class.java) {
+            IncrementalBackup(folder,secret,{false}) {}.coverage(name,library)
+        }
+        folder.storage.remove(name)
+        assertThrows(BackupIssue::class.java) { vault.coverage(name,library) }
+    }
+
     @Test fun storageReviewCountsReferencesAcrossSnapshotsAndSyncWithoutReadingMedia() {
         val a = item("a.jpg","same")
         val first = vault.save(listOf(a,a),null,null)
