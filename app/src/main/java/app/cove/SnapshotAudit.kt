@@ -16,7 +16,7 @@ internal data class AuditFile(val position: Int, val name: String, val zip: Stri
     val sha: String, val result: AuditResult)
 
 internal class SnapshotAudit(val snapshot: String, val completed: Long, val entries: List<AuditFile>,
-    val unique: Int) {
+    val unique: Int, val indexHash: String = "") {
     val issues = entries.filter { it.result != AuditResult.VERIFIED }
     val affected = issues.distinctBy { it.zip }.size
     val skipped = issues.count { it.result == AuditResult.SKIPPED }

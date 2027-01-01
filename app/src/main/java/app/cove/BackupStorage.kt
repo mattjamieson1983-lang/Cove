@@ -411,6 +411,22 @@ object BackupJobs {
         app.restoreBackup(null, settings, active, status, snapshot, repair = true)
     }
 
+    internal fun rebuild(app: CoveApp, settings: BackupSettings, review: SnapshotAudit,
+        active: () -> Boolean, status: (String) -> Unit) = exclusive {
+        require(settings.incremental)
+        settings.checkExport()
+        val originals = app.library.entries.value.map { row ->
+            BackupItem(JSONObject(),row.size,row.sha256) { app.openBackup(row.uri.toUri()) }
+        }
+        val result = IncrementalBackup(settings.folder(app),settings.password,active,status)
+            .rebuild(review,originals,app.cacheDir)
+        if (!active()) throw InterruptedIOException()
+        val key = settings.snapshotKey()
+        val prefs = app.backupPreferences
+        prefs.recordSnapshot(key,result,prefs.getString(key,null) == review.snapshot)
+        result
+    }
+
     internal fun verify(app: CoveApp, settings: BackupSettings, snapshot: String,
         active: () -> Boolean, status: (String) -> Unit) = exclusive {
         IncrementalBackup(settings.folder(app), settings.password, active, status).audit(snapshot)

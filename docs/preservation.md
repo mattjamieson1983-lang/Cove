@@ -193,6 +193,17 @@ The summary counts unique ZIPs. The list includes every file that depends on eac
 
 **Export CSV** saves the complete report, including rows hidden by a filter. The file contains snapshot and media ZIP names, expected byte counts, original SHA-256 values, results and the UTC completion time. Keep it private. Verification leaves the backup and library unchanged.
 
+## Rebuild a damaged backup from local files
+
+1. Open **Settings → Backup and restore → Incremental**, choose a trusted backup folder and enter the original passphrase if needed. Select a snapshot and tap **Verify snapshot**.
+2. Check which files have a **Missing ZIP** or **Verification failed** result. If any ZIPs were skipped or could not be opened, restore access and repeat verification first. Check that your original files are in the library. Use **Library → Verify all** to update their status.
+3. Choose **Rebuild backup** in the report. Review the transfer warning carefully. Cove will read the snapshot again and upload verified local copies to this folder. Cloud storage can use significant data. Allow temporary space for the largest replacement.
+4. After the operation, use **Verify snapshot** on the newly selected snapshot. Its name is different. The original index, older ZIPs, local files and settings stay in place.
+
+Cove compares the local bytes against the recorded SHA-256 and size before uploading. Multiple entries that share content can use the same replacement. A rebuilt index keeps the original file details, passphrase protection and any encrypted app data. Rebuilding an older or partial snapshot leaves the current full-library schedule pointing to its own recovery point.
+
+If verification, a source read or a transfer fails, wait for storage access to return, locate missing originals and try again. Some newly uploaded ZIPs may remain in the backup folder after an interruption. Keep them until you know which snapshots depend on them.
+
 ## Verify backup media on a schedule
 
 1. Choose **Settings → Backup and restore → Incremental** and configure the folder or WebDAV directory, credentials and archive passphrase.

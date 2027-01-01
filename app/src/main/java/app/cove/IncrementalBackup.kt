@@ -62,7 +62,7 @@ internal class IncrementalBackup(
         return Blob(name, bytes, expected)
     }
 
-    private fun index(name: String): Pair<List<SnapshotFile>, JSONObject?> {
+    private fun index(name: String, digest: MessageDigest? = null): Pair<List<SnapshotFile>, JSONObject?> {
         val sync = syncBatchName.matches(name)
         if (sync) require(password.length >= 12)
         else if (!snapshotName.matches(name)) throw BackupIssue("Choose a Cove snapshot ZIP from this backup folder.")
@@ -70,7 +70,8 @@ internal class IncrementalBackup(
         var state: JSONObject? = null
         checkActive()
         folder.read(name) { stream ->
-            state = bag.read(stream, onIndex = { index = it }) { _, _, _ -> throw BackupIssue("Expected a snapshot index.") }
+            val source = if (digest == null) stream else DigestInputStream(stream,digest)
+            state = bag.read(source, onIndex = { index = it }) { _, _, _ -> throw BackupIssue("Expected a snapshot index.") }
         }
         if (sync) require(state == null && index?.optInt("sync") == 1)
         val rows = checkNotNull(index).getJSONArray("files")
@@ -172,7 +173,8 @@ internal class IncrementalBackup(
     /** Read every distinct object once. Keep a result for every file name sharing that copy. */
     fun audit(name: String): SnapshotAudit {
         require(snapshotName.matches(name))
-        val files = index(name).first
+        val digest = MessageDigest.getInstance("SHA-256")
+        val files = index(name,digest).first
         val unique = linkedMapOf<String,SnapshotFile>()
         for (file in files) {
             checkActive()
@@ -217,7 +219,58 @@ internal class IncrementalBackup(
             AuditFile(position,file.meta.getString("name"),id,file.size,file.sha,results.getValue(id))
         }
         checkActive()
-        return SnapshotAudit(name, System.currentTimeMillis(),rows,unique.size)
+        return SnapshotAudit(name, System.currentTimeMillis(),rows,unique.size,digest.hexDigest())
+    }
+
+    /** Rebuild only a reviewed, trusted snapshot. Never overwrite indexes, blobs or the library. */
+    fun rebuild(review: SnapshotAudit, originals: List<BackupItem>, cache: File): SnapshotResult {
+        checkActive()
+        require(review.canRebuild && snapshotName.matches(review.snapshot) && shaPattern.matches(review.indexHash))
+        fun ensureSame(same: Boolean) {
+            if (!same) throw BackupIssue("The backup changed. Verify the snapshot again before rebuilding.")
+        }
+        status("Rechecking backup media…")
+        val current = audit(review.snapshot)
+        ensureSame(current.indexHash == review.indexHash && current.entries == review.entries)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val (files,state) = index(review.snapshot,digest)
+        ensureSame(digest.hexDigest() == review.indexHash)
+        val sources = originals.groupBy { it.sha256 to it.size }
+        val needed = current.issues.distinctBy { it.sha to it.size }
+        if (needed.any { (it.sha to it.size) !in sources })
+            throw BackupIssue("Some affected files have no matching library entry. Locate the originals and verify the library.")
+        val replacements = mutableMapOf<Pair<String,Long>,Blob>()
+        needed.forEachIndexed { i, file ->
+            checkActive()
+            status("Rebuilding media ${i + 1} of ${needed.size}")
+            val key = file.sha to file.size
+            val available = availableBytes(cache)
+            if (available != null && file.size > available - 16L * 1024 * 1024)
+                throw BackupIssue("Free space for a temporary copy of ${file.name}, then try again.")
+            val blob = withVerifiedCopy(file,sources.getValue(key),cache,active) { verified ->
+                val target = "cove-media-" + UUID.randomUUID().toString().replace("-","") + ".zip"
+                put(target) { bag.write(it,listOf(verified)) }
+            }
+            replacements[key] = blob
+        }
+        val rows = JSONArray()
+        files.forEachIndexed { position, file ->
+            checkActive()
+            val meta = file.meta
+            if (current.entries[position].result != AuditResult.VERIFIED) {
+                val blob = replacements.getValue(file.sha to file.size)
+                meta.put("object",blob.name).put("objectBytes",blob.bytes).put("objectSha256",blob.zipSha256)
+            }
+            rows.put(meta)
+        }
+        checkActive()
+        status("Checking the original index…")
+        folder.read(review.snapshot) { ensureSame(fingerprint(it) { !active() }.first == review.indexHash) }
+        val name = backupName().replaceFirst("cove-","cove-snapshot-")
+        status("Saving rebuilt snapshot…")
+        put(name) { bag.write(it,emptyList(),state,JSONObject().put("files",rows)) }
+        checkActive()
+        return SnapshotResult(name,replacements.size,files.size - replacements.size)
     }
 
     fun verify(name: String): Int {

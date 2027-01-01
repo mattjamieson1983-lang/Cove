@@ -107,6 +107,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     fun launch(action: String, document: Uri? = null, selection: List<SnapshotChoice> = emptyList(),
         reviewed: SyncPlan? = null, archive: FullZipCatalog? = null) {
         if (work != null) return
+        val review = audit
         audit = null
         showAudit = false
         status = "Preparing…"
@@ -189,6 +190,13 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                             val size = Formatter.formatShortFileSize(app, summary.bytes)
                             val count = if (summary.files == 1) "1 file" else "${summary.files} files"
                             "ZIP verified · $count · $size" + if (summary.includesState) " · App data included" else ""
+                        }
+                        "rebuild" -> {
+                            val report = checkNotNull(review)
+                            require(snapshot.trim() == report.snapshot)
+                            val result = BackupJobs.rebuild(app,settings,report,active,update)
+                            withContext(Dispatchers.Main) { snapshot = result.name }
+                            "Snapshot rebuilt · ${result.uploaded} uploaded · ${result.reused} reused\n${result.name}"
                         }
                         "verify" -> {
                             val report = BackupJobs.verify(app, settings, snapshot.trim(), active, update)
@@ -401,7 +409,10 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     }
 
     if (work == null && showAudit) audit?.let { result ->
-        SnapshotAuditDialog(app,result) { showAudit = false }
+        SnapshotAuditDialog(app,result,{ showAudit = false }) {
+            showAudit = false
+            confirm = "rebuild"
+        }
     }
     if (work == null) coverage?.let { result -> SnapshotCoverageDialog(result) { coverage = null } }
     if (work == null) storage?.let { result -> StorageReviewDialog(result) { storage = null } }
@@ -449,6 +460,12 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             "disableSync" -> "Turn off daily sync?" to "Your library and shared files will stay in place."
             "verifyZip" -> "Verify a full backup?" to
                 "Cove reads the entire ZIP and checks media and manifests without restoring files or settings. Cloud backups may use significant data."
+            "rebuild" -> "Rebuild this backup?" to buildString {
+                append("Use only a trusted backup folder. Cove will recheck this snapshot and upload matching local media for the affected files. ")
+                append("A new snapshot retains the original metadata and any saved app data. Existing backups and local files stay in place. ")
+                append(if (protected) "New files will be encrypted. " else "New files will be unencrypted. ")
+                append("This may use significant data and temporary space.")
+            }
             "verify" -> "Verify the entire snapshot?" to
                 "This reads all the backed-up media and checks the hashes. For remote backups it may use significant bandwidth."
             "repair" -> "Repair changed and missing files?" to
@@ -467,7 +484,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
                 "Anyone with access to this ZIP can read your files and metadata, including source links."
         }
         AlertDialog(onDismissRequest = { confirm = "" }, title = { Text(prompt.first) },
-            text = { Text(prompt.second) },
+            text = { Text(prompt.second,Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton({
                 val action = confirm
                 confirm = ""

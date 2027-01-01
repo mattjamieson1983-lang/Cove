@@ -218,7 +218,7 @@ class LayoutTest {
         render(width,844,screenshot, content = {
             val density = LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density,scale)) {
-                AuditContents(app,report,false,false,{},{})
+                AuditContents(app,report,false,false,{},{},{})
             }
         })
     }

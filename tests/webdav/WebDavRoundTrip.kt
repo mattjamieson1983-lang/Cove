@@ -101,6 +101,25 @@ class WebDavRoundTrip {
         val resumed = IncrementalBackup(settings.folder(app),settings.password,{ true }) {}
         assertTrue(prefs.checkBackupMedia(resumed,full) { true }.contains("Checked 1 media ZIP"))
         assertFalse(prefs.contains(MEDIA_CURSOR))
+
+        val missing = auditReport.entries.first().zip
+        val damagedView = object : BackupFolder by peer {
+            override fun read(name: String, consume: (java.io.InputStream) -> Unit) {
+                if (name == missing) throw java.io.FileNotFoundException()
+                peer.read(name,consume)
+            }
+            override fun size(name: String) = if (name == missing) null else peer.size(name)
+        }
+        val recovery = IncrementalBackup(damagedView,settings.password,{ true }) {}
+        val damage = recovery.audit(full)
+        assertTrue(damage.canRebuild)
+        org.robolectric.shadows.ShadowStatFs.registerStats(app.cacheDir,900_000,800_000,800_000)
+        val replacement = recovery.rebuild(damage,listOf(item,second),app.cacheDir)
+        assertEquals(1,replacement.uploaded)
+        assertEquals(1,replacement.reused)
+        assertEquals(2,recovery.verify(replacement.name))
+        assertEquals(2,peerVault.verify(full))
+        assertEquals(peerVault.browse(full),peerVault.browse(replacement.name))
     }
 
     @Test fun selectOneEncryptedFileOnWebDAV() {

@@ -17,7 +17,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.*
 
 @Composable
-internal fun SnapshotAuditDialog(app: CoveApp, report: SnapshotAudit, close: () -> Unit) {
+internal fun SnapshotAuditDialog(app: CoveApp, report: SnapshotAudit, close: () -> Unit, rebuild: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -46,7 +46,7 @@ internal fun SnapshotAuditDialog(app: CoveApp, report: SnapshotAudit, close: () 
     val leave: () -> Unit = { if (!saving) close() }
     Dialog(onDismissRequest = leave,properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            AuditContents(app,report,saving,error,leave) {
+            AuditContents(app,report,saving,error,leave,rebuild) {
                 export.launch(report.snapshot.removeSuffix(".zip") + "-verification.csv")
             }
         }
@@ -55,7 +55,7 @@ internal fun SnapshotAuditDialog(app: CoveApp, report: SnapshotAudit, close: () 
 
 @Composable
 internal fun AuditContents(app: CoveApp, report: SnapshotAudit, saving: Boolean, error: Boolean,
-    close: () -> Unit, export: () -> Unit) {
+    close: () -> Unit, rebuild: () -> Unit, export: () -> Unit) {
     var issues by remember(report) { mutableStateOf(report.issues.isNotEmpty()) }
     var query by remember(report) { mutableStateOf("") }
     val rows by produceState(if (issues) report.issues else report.entries,report,issues,query) {
@@ -77,7 +77,11 @@ internal fun AuditContents(app: CoveApp, report: SnapshotAudit, saving: Boolean,
                 if (report.skipped > 0) Text("Skipped entries · ${report.skipped}. Reconnect and verify again.",
                     color = colors.error)
                 if (report.issues.isNotEmpty()) {
-                    Text("Check access and try another backup if a file still fails. Multiple entries can share one ZIP.",
+                    if (report.canRebuild) {
+                        Text("If the matching originals are still in your library, create a new snapshot with verified replacements.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Button(rebuild,enabled = !saving) { Text("Rebuild backup") }
+                    } else Text("Restore access and verify again before rebuilding. Multiple entries can share one ZIP.",
                         style = MaterialTheme.typography.bodySmall)
                     FilterChip(issues,{ issues = !issues },label = { Text("Needs attention · ${report.issues.size}") })
                 }

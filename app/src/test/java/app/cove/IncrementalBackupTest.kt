@@ -132,6 +132,117 @@ class IncrementalBackupTest {
         assertThrows(IllegalArgumentException::class.java) { vault.verifyBatch(batch,null) {} }
     }
 
+    private fun rebuildCache() = RuntimeEnvironment.getApplication().cacheDir.also {
+        ShadowStatFs.registerStats(it,900_000,800_000,800_000)
+    }
+
+    @Test fun rebuildingCreatesSeparateVerifiedCopiesWithOriginalStateAndSharedFiles() {
+        val good = item("still.jpg","good")
+        val bad = item("house.jpg","changed")
+        val copy = item("house copy.jpg","changed")
+        val missing = item("tree.jpg","missing")
+        val state = JSONObject().put("custom","saved state")
+        bad.metadata.put("title","Source title")
+        val name = vault.save(listOf(bad,copy,good,missing),state,null).name
+        val ids = folder.objects()
+        folder.storage.remove(ids[2])
+        val data = folder.storage.getValue(ids.first())
+        folder.storage[ids.first()] = data.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        val before = folder.storage.mapValues { it.value.copyOf() }
+        val review = vault.audit(name)
+        assertTrue(review.canRebuild)
+        val changed = bad.copy { "altered".byteInputStream() }
+        val cache = rebuildCache()
+        val result = vault.rebuild(review,listOf(changed,copy,missing),cache)
+        assertEquals(2,result.uploaded)
+        assertEquals(2,result.reused)
+        assertNotEquals(name,result.name)
+        assertEquals(2,folder.snapshots().size)
+        before.forEach { (key,bytes) -> assertArrayEquals(bytes,folder.storage.getValue(key)) }
+        assertTrue(vault.audit(result.name).issues.isEmpty())
+        assertEquals(3,vault.verify(result.name))
+        assertEquals(3,vault.audit(name).issues.size)
+        assertEquals(vault.browse(name),vault.browse(result.name))
+        val recovered = vault.restore(result.name,null) { _,_,_ -> VerificationSink }
+        assertEquals("saved state",recovered!!.getString("custom"))
+        assertFalse(cache.listFiles().orEmpty().any { it.name.startsWith("cove-rebuild-") })
+    }
+
+    @Test fun rebuildingRefusesAnUnverifiedLocalCopyOrChangedSnapshotWithoutUploading() {
+        val photo = item("photo.png","original")
+        val name = vault.save(listOf(photo),null,null).name
+        val zip = folder.objects().single()
+        val bytes = folder.storage.remove(zip)!!
+        val report = vault.audit(name)
+        val cache = rebuildCache()
+        for (choices in listOf(emptyList(),listOf(photo.copy { "modified".byteInputStream() }))) {
+            assertThrows(BackupIssue::class.java) { vault.rebuild(report,choices,cache) }
+            assertEquals(setOf(name),folder.storage.keys)
+        }
+        folder.storage[zip] = bytes
+        assertThrows(BackupIssue::class.java) { vault.rebuild(report,listOf(photo),cache) }
+        assertFalse(vault.audit(name).canRebuild)
+        folder.storage.remove(zip)
+        val unrelated = vault.save(listOf(photo),JSONObject().put("other","value"),null).name
+        folder.storage[name] = folder.storage.getValue(unrelated)
+        val before = folder.storage.keys.toSet()
+        assertThrows(BackupIssue::class.java) { vault.rebuild(report,listOf(photo),cache) }
+        assertEquals(before,folder.storage.keys)
+        assertFalse(cache.listFiles().orEmpty().any { it.name.startsWith("cove-rebuild-") })
+    }
+
+    @Test fun cancelledOrFailedRebuildLeavesOriginalIndexesAndMediaInPlace() {
+        val photo = item("bridge.png","bridge")
+        val name = vault.save(listOf(photo),null,null).name
+        folder.storage.remove(folder.objects().single())
+        val report = vault.audit(name)
+        val cache = rebuildCache()
+        val indexBytes = folder.storage.getValue(name).copyOf()
+        var running = true
+        val cancel = IncrementalBackup(folder,secret,{running}) {
+            if (it.startsWith("Rebuilding media")) running = false
+        }
+        assertThrows(InterruptedIOException::class.java) { cancel.rebuild(report,listOf(photo),cache) }
+        assertEquals(listOf(name),folder.snapshots())
+        assertTrue(folder.objects().isEmpty())
+        folder.corruptWrites = true
+        assertThrows(BackupIssue::class.java) { vault.rebuild(report,listOf(photo),cache) }
+        assertEquals(listOf(name),folder.snapshots())
+        assertArrayEquals(indexBytes,folder.storage.getValue(name))
+        assertFalse(cache.listFiles().orEmpty().any { it.name.startsWith("cove-rebuild-") })
+    }
+
+    @Test fun stagingCannotLeakAnOriginalIfTheAppStopsOrSourceChanges() {
+        val cache = rebuildCache()
+        val photo = item("private.png","expected")
+        val file = AuditFile(0,"private.png","missing.zip",photo.size,photo.sha256,AuditResult.MISSING)
+        var uploaded = false
+        withVerifiedCopy(file,listOf(photo),cache,{true}) { verified ->
+            assertFalse(cache.listFiles().orEmpty().any { it.name.startsWith("cove-rebuild-") })
+            assertArrayEquals("expected".toByteArray(),verified.open().use { it.readBytes() })
+            uploaded = true
+        }
+        assertTrue(uploaded)
+        val changed = photo.copy { "tampered".byteInputStream() }
+        assertThrows(BackupIssue::class.java) {
+            withVerifiedCopy(file,listOf(changed),cache,{true}) { fail("Unverified data reached upload") }
+        }
+    }
+
+    @Test fun lowSpaceCheckPreventsStagingOrUploadingAnOriginal() {
+        val photo = item("example.png","unchanged")
+        val name = vault.save(listOf(photo),null,null).name
+        folder.storage.remove(folder.objects().single())
+        val report = vault.audit(name)
+        val cache = rebuildCache()
+        ShadowStatFs.registerStats(cache,100,1,1)
+        val previous = opened
+        val error = assertThrows(BackupIssue::class.java) { vault.rebuild(report,listOf(photo),cache) }
+        assertTrue(error.message.orEmpty().contains("Free space"))
+        assertEquals(previous,opened)
+        assertEquals(setOf(name),folder.storage.keys)
+    }
+
     @Test fun auditListsEachFileAndChecksSharedObjectsOnceAfterMultipleFailures() {
         val good = item("good.jpg","good")
         val bad = item("bad.jpg","changed")
