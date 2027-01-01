@@ -88,6 +88,16 @@ class WebDavRoundTrip {
         assertEquals(2,peerVault.coverage(full,entries).matches)
         assertEquals(2,peerVault.verify(full))
         assertEquals(1,peerVault.verify(one))
+
+        val prefs = app.backupPreferences
+        val partial = peerVault.verifyBatch(full,null,maxObjects=1) { cursor ->
+            prefs.commitChecked { putString(MEDIA_CURSOR,cursor) }
+        }
+        assertEquals(BatchCheck(1,1,2),partial)
+        assertTrue(prefs.contains(MEDIA_CURSOR))
+        val resumed = IncrementalBackup(settings.folder(app),settings.password,{ true }) {}
+        assertTrue(prefs.checkBackupMedia(resumed,full) { true }.contains("Checked 1 media ZIP"))
+        assertFalse(prefs.contains(MEDIA_CURSOR))
     }
 
     @Test fun selectOneEncryptedFileOnWebDAV() {

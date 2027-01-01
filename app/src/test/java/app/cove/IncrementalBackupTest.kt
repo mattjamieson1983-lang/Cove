@@ -51,6 +51,87 @@ class IncrementalBackupTest {
     private fun entry(id: Long, item: BackupItem) = LibraryEntry(id, "content://local/$id",
         item.metadata.getString("name"),"image/jpeg",item.size,item.sha256,"",123,"{}","{}","Verified")
 
+    @Test fun dailyMediaCheckResumesByObjectNameAndWrapsAfterEveryUniqueZip() {
+        val items = List(5) { item("item-$it.jpg","file-$it") }
+        val name = vault.save(items + items.take(2),null,null).name
+        val order = folder.objects().sorted()
+        val opened = mutableListOf<String>()
+        val view = object : BackupFolder by folder {
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                if (blobName.matches(name)) opened.add(name)
+                folder.read(name,consume)
+            }
+            override fun put(name: String, write: (OutputStream) -> Unit) = error("Read only")
+        }
+        val reader = IncrementalBackup(view,secret,{true}) {}
+        var cursor: String? = null
+        assertEquals(BatchCheck(2,2,5),reader.verifyBatch(name,cursor,maxObjects = 2) { cursor = it })
+        assertEquals(order[1],cursor)
+        val next = vault.save(items,null,name).name
+        assertEquals(BatchCheck(1,3,5),reader.verifyBatch(next,cursor,targetBytes = 1) { cursor = it })
+        assertEquals(order[2],cursor)
+        assertEquals(BatchCheck(2,5,5),reader.verifyBatch(next,cursor) { cursor = it })
+        assertNull(cursor)
+        assertEquals(order,opened)
+        reader.verifyBatch(next,cursor,maxObjects = 1) { cursor = it }
+        assertEquals(order.first(),cursor)
+        assertEquals(order.first(),opened.last())
+    }
+
+    @Test fun failedDailyVerificationRetriesTheSameObjectAndLeavesPreviousCopiesAlone() {
+        val name = vault.save(List(3) { item("$it.jpg","file-$it") },null,null).name
+        val order = folder.objects().sorted()
+        val original = folder.storage.getValue(order[1])
+        val prefs = (RuntimeEnvironment.getApplication() as CoveApp).backupPreferences
+        folder.storage[order[1]] = original.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        assertThrows(BackupIssue::class.java) { prefs.checkBackupMedia(vault,name) { true } }
+        assertEquals(order[0],prefs.getString(MEDIA_CURSOR,null))
+        assertThrows(InterruptedIOException::class.java) { prefs.checkBackupMedia(vault,name) { false } }
+        assertEquals(order[0],prefs.getString(MEDIA_CURSOR,null))
+        folder.storage[order[1]] = original
+        assertTrue(prefs.checkBackupMedia(vault,name) { true }.contains("Checked 2 media ZIPs"))
+        assertFalse(prefs.contains(MEDIA_CURSOR))
+        assertEquals(3,vault.verify(name))
+    }
+
+    @Test fun cancelledJobDoesNotOpenTheSnapshotOrReportAnAccessError() {
+        val name = vault.save(listOf(item("photo.png","image")),null,null).name
+        val prefs = (RuntimeEnvironment.getApplication() as CoveApp).backupPreferences
+        var running = false
+        var reads = 0
+        val failing = object : BackupFolder by folder {
+            override fun read(name: String, consume: (InputStream) -> Unit) {
+                reads++
+                running = false
+                throw IOException("provider closed")
+            }
+        }
+        val reader = IncrementalBackup(failing,secret,{ true }) {}
+        assertThrows(InterruptedIOException::class.java) { prefs.checkBackupMedia(reader,name) { running } }
+        assertEquals(0,reads)
+        running = true
+        assertThrows(InterruptedIOException::class.java) { prefs.checkBackupMedia(reader,name) { running } }
+        assertEquals(1,reads)
+        assertFalse(prefs.contains(MEDIA_CURSOR))
+    }
+
+    @Test fun cancelledBatchResumesAndEmptySnapshotClearsTheCursor() {
+        val items = List(4) { item("$it.jpg","file-$it") }
+        val name = vault.save(items,null,null).name
+        var cursor: String? = null
+        var running = true
+        val check = IncrementalBackup(folder,secret,{ running }) {}
+        assertThrows(InterruptedIOException::class.java) {
+            check.verifyBatch(name,null) { cursor = it; running = false }
+        }
+        assertEquals(folder.objects().minOrNull(),cursor)
+        val empty = vault.save(emptyList(),null,name).name
+        assertEquals(BatchCheck(0,0,0),vault.verifyBatch(empty,cursor) { cursor = it })
+        assertNull(cursor)
+        val batch = vault.save(items,null,null,true).name
+        assertThrows(IllegalArgumentException::class.java) { vault.verifyBatch(batch,null) {} }
+    }
+
     @Test fun compareRecordedFilesWithoutReadingOrWritingMedia() {
         val a = item("a.jpg","aa")
         val b = item("b.jpg","bb")

@@ -56,6 +56,30 @@ class ScheduleStatusTest {
         assertFalse(prefs.dailySnapshotUnchanged("all-items",null))
     }
 
+    @Test fun onlyOptedInIncrementalSchedulesReadStoredMedia() {
+        val saved = org.json.JSONObject().put("tree","content://fixture/folder").put("dav","")
+            .put("user","").put("secret","").put("password","").put("state",false)
+        assertFalse(ScheduleKey.decode(saved).verifyMedia)
+        saved.put("incremental",true).put("repair",true)
+        assertTrue(ScheduleKey.decode(saved).repair)
+        assertFalse(ScheduleKey.decode(saved).verifyMedia)
+        saved.put("verifyMedia",true)
+        assertTrue(ScheduleKey.decode(saved).verifyMedia)
+        assertFalse(ScheduleKey.decode(saved.put("incremental",false)).verifyMedia)
+    }
+
+    @Test fun disablingDailyChecksClearsOnlyVerificationProgressAndScheduleSettings() {
+        prefs.commitChecked {
+            putBoolean(DAILY_MEDIA_ENABLED,true)
+            putString(MEDIA_CURSOR,"cove-media-" + "b".repeat(32) + ".zip")
+            putString("snapshot-folder","complete.zip")
+        }
+        BackupJobs.schedule(app,null)
+        assertFalse(prefs.contains(DAILY_MEDIA_ENABLED))
+        assertFalse(prefs.contains(MEDIA_CURSOR))
+        assertEquals("complete.zip",prefs.getString("snapshot-folder",null))
+    }
+
     @Test fun successRecordsBothCheckpointAndStatus() {
         val task = DailyTask.BACKUP
         task.failure(app, BackupIssue("No access"))

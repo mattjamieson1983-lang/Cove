@@ -135,6 +135,40 @@ internal class IncrementalBackup(
         }
     }
 
+    /** Check each unique media ZIP in stable order, one short batch per scheduled run.
+     * Checkpoint only after a complete read. A retry starts at the first unfinished object. */
+    fun verifyBatch(name: String, resume: String?, maxObjects: Int = 16, targetBytes: Long = 256L * 1024 * 1024,
+        checkpoint: (String?) -> Unit): BatchCheck {
+        require(snapshotName.matches(name) && maxObjects > 0 && targetBytes > 0)
+        val unique = sortedMapOf<String,SnapshotFile>()
+        for (file in index(name).first) {
+            checkActive()
+            val earlier = unique.put(file.blob.name,file)
+            if (earlier != null && (earlier.blob != file.blob || earlier.sha != file.sha || earlier.size != file.size))
+                throw BackupIssue("Inconsistent backup records. Check another snapshot.")
+        }
+        checkActive()
+        if (unique.isEmpty()) {
+            checkpoint(null)
+            return BatchCheck(0,0,0)
+        }
+        val objects = unique.values.toList()
+        val start = if (resume == null) 0 else objects.indexOfFirst { it.blob.name > resume }.coerceAtLeast(0)
+        var count = 0
+        var bytes = 0L
+        for (position in start until objects.size) {
+            checkActive()
+            val file = objects[position]
+            if (count >= maxObjects || (count > 0 && file.blob.bytes > targetBytes - bytes)) break
+            readObjects(listOf(file)) { _, _, _ -> VerificationSink }
+            checkActive()
+            count++
+            bytes += file.blob.bytes
+            checkpoint(if (position == objects.lastIndex) null else file.blob.name)
+        }
+        return BatchCheck(count,start + count,objects.size)
+    }
+
     fun verify(name: String): Int {
         val items = index(name).first
         val distinct = items.distinctBy { Triple(it.blob, it.size, it.sha) }

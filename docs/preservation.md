@@ -178,6 +178,17 @@ Choose the backup mode, destination and encryption settings. **Enable daily chec
 
 To opt into automatic recovery, enable **Repair from the last snapshot** before saving an incremental schedule. Cove checks the local library first, then attempts recovery using the last successful snapshot for that destination. It never replaces changed originals. You can turn off automatic backups at any time.
 
+## Verify backup media on a schedule
+
+1. Choose **Settings → Backup and restore → Incremental** and configure the folder or WebDAV directory, credentials and archive passphrase.
+2. Turn on **Verify backup media daily**. Select **Enable daily checks**, or replace your existing schedule. Check the other options before you confirm. Schedules created in earlier versions keep their original behavior until you replace them.
+3. Check the daily backup result on the Backups screen. A scheduled run reads up to 16 unique media ZIPs in the current full-library snapshot, aiming for 256 MiB. A larger ZIP can run by itself and exceed that allowance. An automatic check requires charging and an unmetered connection. A manual retry can use your current connection.
+4. When a read succeeds, Cove saves its place and moves to the next media ZIP. An interruption leaves the first unfinished file for a later run. At the end of the list the next run starts from the beginning. New snapshots can change the list and its order. The reported position describes the current snapshot.
+
+The check uses the same verification as **Verify snapshot**. It validates the original media checksum and, where recorded, the entire ZIP checksum. A failure stops the batch. Restore access or inspect the affected backup, then use **Retry daily backup**. Turn on **Failure alerts** for a notification. To check every file in one pass, choose **Verify snapshot** manually.
+
+Opening a backup for verification leaves the stored data unchanged. **Repair from the last snapshot** is a separate option for damaged local files.
+
 ## Compare a snapshot with your library
 
 Use **Settings → Backup and restore → Incremental** to choose a folder or WebDAV directory. Enter the archive passphrase if needed, select a snapshot with **Browse snapshots**, then tap **Compare with library**. The report covers the entire library, even if you opened Backups from a selection.

@@ -42,7 +42,8 @@ internal object VerificationSink : OutputStream() {
 internal class BackupSettings(
     val tree: String, val endpoint: String, val username: String, val secret: String,
     val password: String, val includeState: Boolean,
-    val incremental: Boolean = false, val repair: Boolean = false, val fresh: Boolean = false
+    val incremental: Boolean = false, val repair: Boolean = false, val fresh: Boolean = false,
+    val verifyMedia: Boolean = false
 ) {
     val remote get() = endpoint.isNotEmpty()
     fun checkExport() {
@@ -306,6 +307,7 @@ internal object ScheduleKey {
             .put("user", settings.username).put("secret", settings.secret)
             .put("password", settings.password).put("state", settings.includeState)
             .put("incremental", settings.incremental).put("repair", settings.incremental && settings.repair)
+            .put("verifyMedia",settings.incremental && settings.verifyMedia)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         check(cipher.iv.size == 12)
@@ -317,10 +319,15 @@ internal object ScheduleKey {
         val data = Base64.decode(value, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
-        val settings = JSONObject(cipher.doFinal(data, 12, data.size - 12).toString(Charsets.UTF_8))
+        return decode(JSONObject(cipher.doFinal(data, 12, data.size - 12).toString(Charsets.UTF_8)))
+    }
+
+    internal fun decode(settings: JSONObject): BackupSettings {
+        val incremental = settings.optBoolean("incremental")
         return BackupSettings(settings.getString("tree"), settings.getString("dav"),
             settings.getString("user"), settings.getString("secret"), settings.getString("password"),
-            settings.getBoolean("state"), settings.optBoolean("incremental"), settings.optBoolean("repair"))
+            settings.getBoolean("state"), incremental, incremental && settings.optBoolean("repair"),
+            verifyMedia = incremental && settings.optBoolean("verifyMedia"))
     }
 }
 
@@ -411,7 +418,9 @@ object BackupJobs {
 
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {
         app.backupPreferences.commitChecked {
-            remove("signature").remove(SCHEDULED_SNAPSHOT).remove("lastCheck").remove(DailyTask.BACKUP.failed)
+            if (settings?.incremental == true && settings.verifyMedia) putBoolean(DAILY_MEDIA_ENABLED,true)
+            else remove(DAILY_MEDIA_ENABLED)
+            remove(MEDIA_CURSOR).remove("signature").remove(SCHEDULED_SNAPSHOT).remove("lastCheck").remove(DailyTask.BACKUP.failed)
             if (settings == null) remove("schedule").remove("outcome")
             else {
                 settings.checkExport()
@@ -457,17 +466,27 @@ object BackupJobs {
                     else signature == prefs.getString("signature", null)
                 val available = !settings.incremental || (previous != null &&
                     (!unchanged || IncrementalBackup(settings.folder(app),settings.password,running,{}).available(previous)))
-                if (unchanged && available) {
-                    if (running()) DailyTask.BACKUP.success(app, outcome.ifEmpty { "No library changes." })
-                    return@exclusive
-                }
                 if (!running()) return@exclusive
-                val name = app.saveBackup(settings, entries, state, true, running) {}
-                if (running()) DailyTask.BACKUP.success(app, (outcome + " Saved $name").trim()) {
-                    putString("signature", signature)
-                    if (settings.incremental) putString(SCHEDULED_SNAPSHOT,name)
-                    if (settings.remote && !settings.incremental) putString("lastRemote", name)
+                val snapshot = if (unchanged && available) {
+                    if (outcome.isEmpty()) outcome = "No library changes."
+                    previous
+                } else {
+                    val name = app.saveBackup(settings, entries, state, true, running) {}
+                    if (!running()) return@exclusive
+                    // A verification failure should retry the media instead of creating another index.
+                    prefs.commitChecked {
+                        putString("signature", signature)
+                        if (settings.incremental) putString(SCHEDULED_SNAPSHOT,name)
+                        if (settings.remote && !settings.incremental) putString("lastRemote", name)
+                    }
+                    outcome = (outcome + " Saved $name").trim()
+                    name
                 }
+                if (settings.incremental && settings.verifyMedia && running()) {
+                    val vault = IncrementalBackup(settings.folder(app),settings.password,running,{})
+                    outcome += " " + prefs.checkBackupMedia(vault,checkNotNull(snapshot),running)
+                }
+                if (running()) DailyTask.BACKUP.success(app,outcome)
             }
         } catch (error: Exception) {
             if (active() && prefs.getString("schedule", null) == schedule)

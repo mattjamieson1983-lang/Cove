@@ -63,6 +63,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var plan by remember { mutableStateOf<SyncPlan?>(null) }
     var syncScheduled by remember { mutableStateOf(prefs.contains("syncSchedule")) }
     var scheduleAfterReview by remember { mutableStateOf(false) }
+    var verifyMedia by remember { mutableStateOf(prefs.getBoolean(DAILY_MEDIA_ENABLED,false)) }
     var autoRepair by remember { mutableStateOf(false) }
     var fresh by remember { mutableStateOf(false) }
     var snapshots by remember { mutableStateOf(emptyList<String>()) }
@@ -92,7 +93,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         validPassword && (!includeState || protected) && (files.isNotEmpty() || includeState)
     val settings = BackupSettings(if (remote) "" else tree, if (remote) endpoint.trim() else "",
         if (remote) username else "", if (remote) secret.text.toString() else "", password, protected && !sync && includeState,
-        incremental || sync, incremental && autoRepair, incremental && fresh)
+        incremental || sync, incremental && autoRepair, incremental && fresh, incremental && verifyMedia)
     val ready = if (remote) endpoint.isNotBlank() else tree.isNotBlank()
     val key = remember(remote, tree, endpoint, username) { settings.snapshotKey() }
     LaunchedEffect(key, incremental) {
@@ -340,6 +341,9 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             SectionTitle("Automatic backups")
             Text("Check daily while charging on an unmetered network. Previous backups are kept.",
                 color = colors.onSurfaceVariant)
+            if (incremental) AppearanceSwitch("Verify backup media daily",
+                "Read up to 16 media ZIPs per check, aiming for 256 MiB. A larger ZIP runs by itself. Resume after each verified file.",
+                verifyMedia) { verifyMedia = it }
             if (incremental) AppearanceSwitch("Repair from the last snapshot",
                 "Verify daily. Recover changed or missing files with matching checksums into Downloads/Cove/Restored. Keep originals.",
                 autoRepair) { autoRepair = it }
@@ -436,6 +440,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             "schedule" -> "Enable automatic backups?" to buildString {
                 append("Cove will store these settings and any passwords using Android Keystore. ")
                 append(if (protected) "Scheduled archives will be encrypted." else "Scheduled ZIPs will be unencrypted.")
+                if (settings.verifyMedia) append(" Daily checks will also read backup media, including large files.")
                 if (settings.repair) append(" Daily checks will link changed and missing files to verified replacement copies.")
             }
             "restore" -> "Restore this backup?" to

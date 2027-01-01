@@ -41,6 +41,8 @@ internal fun ScheduleSummary(app: CoveApp, retry: (DailyTask) -> Unit) {
                 val failure = prefs.getLong(task.failed,0)
                 val success = prefs.getLong(task.checked,0)
                 Text(task.title, style = MaterialTheme.typography.titleMedium)
+                if (task == DailyTask.BACKUP && prefs.getBoolean(DAILY_MEDIA_ENABLED,false))
+                    Text("Includes media verification",color = colors.onSurfaceVariant,style = MaterialTheme.typography.bodySmall)
                 if (failure > 0) Text("Failed · " + date.format(Date(failure)),color = colors.error)
                 if (success > 0) Text("Last successful check · " + date.format(Date(success)),
                     color = colors.onSurfaceVariant,style = MaterialTheme.typography.bodySmall)
