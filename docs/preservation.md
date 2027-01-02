@@ -164,9 +164,26 @@ Cove uses a [BagIt 1.0](https://www.rfc-editor.org/rfc/rfc8493) layout with SHA-
 1. In **Settings → Backup and restore**, choose **Full ZIP**. For WebDAV, specify the directory and ZIP file name. Enter the archive passphrase if encrypted.
 2. Tap **Choose files to restore**. Confirm the read, then choose the local ZIP if prompted. Cove verifies the whole archive before showing its media. If there is only app data, use the full restore action instead.
 3. Search by file name, title, creator or collection. Tap rows to select them. Changing the search keeps your choices. Check the count and total media size at the bottom, including selections hidden by the current search.
-4. Tap **Restore**. Cove reads the entire archive a second time and compares it with the version you reviewed. If the backup changed, review it again. Only selected files are published to **Downloads/Cove/Restored** and added to Library. App settings are left alone, even if the ZIP contains app data.
+4. Tap **Review**, [check space and duplicates](#review-a-restore), then choose **Restore copies**. Cove reads the entire archive a second time and compares it with the version you reviewed. If the backup changed, review it again. Only selected files are published to **Downloads/Cove/Restored** and added to Library. App settings are left alone, even if the ZIP contains app data.
 
 For a remote backup, budget for two full reads of the ZIP. The displayed size covers the selected media. For frequent selective restores, [incremental backups](#incremental-backups-and-repair) can read only the required media objects.
+
+## Review a restore
+
+In **Backup and restore**, choose **Choose files to restore** for a full ZIP or an incremental snapshot. Select files, then tap **Review**. The estimate includes every copy you select, even if several entries share a backup ZIP.
+
+- Check the expanded size and the current free space. If Cove detects a shortage, edit the selection or free up space first. Leave some extra room for system storage and other apps.
+- **Repeated names** counts additional selections with the same original name ignoring case. **Repeated content** counts extra copies with the same size and SHA-256.
+- **Deselect library matches** removes files matching library entries marked verified at their last check. This uses stored results. If you have moved or edited files, run **Verify all** first. No file is skipped automatically.
+- Tap **Restore copies** to add the selected files to Downloads/Cove/Restored. Existing files and app settings stay in place. Android may adjust names for files that already exist. A full ZIP is read again during restore, including files you did not select.
+
+## Select copies of missing or changed files
+
+1. Run **Library → Verify all**. If a folder is unavailable, reconnect it and check again. Cove keeps unavailable entries separate from missing files.
+2. In **Backup and restore**, open a full ZIP or an incremental snapshot with **Choose files to restore**. If the library has missing or changed entries, tap **Missing or changed** above the list.
+3. Review the counts. Cove looks for matching SHA-256 and size across the entire catalog, including entries hidden by a search. An entry without a checksum cannot be matched by name alone. A catalog match still needs to pass verification during restore.
+4. Tap **Add to selection**. Cove keeps your manual choices, clears the search and adds at most one copy per distinct match. It prefers the original name when several backup entries share a checksum and size.
+5. Adjust the checked rows, tap **Review**, then **Restore copies**. Cove verifies each new file and adds it to the library. Existing originals and library entries stay unchanged. To reconnect existing library entries instead, use **Repair from snapshot** with an incremental backup.
 
 ## Incremental backups and repair
 
@@ -175,7 +192,7 @@ Use **Settings → Backup and restore → Incremental** for a growing collection
 1. Choose an Android folder or enter an HTTPS WebDAV directory. If you want encryption, set a passphrase before the first snapshot. Keep using the same passphrase for that set.
 2. Tap **Create snapshot**. Cove writes a media ZIP for each unique checksum and a dated snapshot ZIP containing the catalog. Later snapshots compare against the last successful index recorded on this device. Editing tags or renaming a file does not require another upload of its media.
 3. To recover on another phone, select the same folder, enter the passphrase if used, then **Browse snapshots** or type a snapshot file name. The browser lists up to 60 recent indexes. Each index describes a complete point in time, so earlier indexes are unnecessary for restoring a later one.
-4. Tap **Choose files to restore** to see names and sizes before downloading media. Search by name, title, creator or collection. Selections stay checked across searches. The restore button shows the total size of all selected files. This adds verified copies and leaves app settings unchanged. To recover everything, use **Restore snapshot** instead.
+4. Tap **Choose files to restore** to see names and sizes before downloading media. Search by name, title, creator or collection. Selections stay checked across searches. Tap **Review** to [check space and duplicates](#review-a-restore), then **Restore copies**. This adds verified copies and leaves app settings unchanged. To recover everything, use **Restore snapshot** instead.
 5. Choose **Verify snapshot** for a full read and SHA-256 check of the referenced media. This downloads remote media for verification without adding it to your library. Routine updates check availability and size where supported and verify new writes. Same-size corruption requires a full read to detect. For media uploaded by Cove 2.6 or later, verification and recovery also check the entire media ZIP, including headers and directory bytes. Objects reused from older snapshots keep their original media checksum. To record ZIP checksums for every file, choose **Start a new set** when creating a new snapshot and allow space for a second full copy.
 6. To recover damaged library entries, run **Library → Verify all**. Select a snapshot in **Backups**, then **Repair from snapshot**. Only changed or missing entries with a known matching SHA-256 and length can be repaired. Cove checks the replacement in **Downloads/Cove/Restored** and updates the library reference, preserving your tags and favorites. Existing originals stay where they are. For unavailable documents, reconnect the provider or restore access first.
 

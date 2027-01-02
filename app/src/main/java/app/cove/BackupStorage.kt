@@ -201,6 +201,12 @@ internal fun CoveApp.restoreBackup(
     if (targets != null && targets.isEmpty()) return "No changed or missing files with a known checksum."
     val pending = mutableListOf<RestoredMedia>()
     val storage = TransferStorage(this, cacheDir, "")
+    if (selection != null) {
+        val bytes = restoreBytes(selection)
+        if (bytes == Long.MAX_VALUE) throw BackupIssue("Choose fewer files for this restore.")
+        val issue = storage.issue(0,bytes,0)
+        if (issue.isNotEmpty()) throw BackupIssue(issue)
+    }
     val archive = BackupArchive(settings.password, active) { i, n -> status("Checking file $i of $n") }
     val state: JSONObject?
     try {

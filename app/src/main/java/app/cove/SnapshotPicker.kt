@@ -4,6 +4,8 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,7 +41,23 @@ internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, ful
         val text = query.trim()
         value = if (text.isEmpty()) rows else withContext(Dispatchers.Default) { rows.filter { it.matches(text) } }
     }
-    val total by remember(chosen) { derivedStateOf { chosen.values.sumOf { it.size } } }
+    val app = context.applicationContext as CoveApp
+    val library by app.library.entries.collectAsState()
+    val recovery by produceState<RecoverySelection?>(null,rows,library) {
+        value = null
+        value = withContext(Dispatchers.Default) { recoverySelection(rows,library) }
+    }
+    val total by remember(chosen) { derivedStateOf { restoreBytes(chosen.values) } }
+    var review by remember(rows) { mutableStateOf<List<SnapshotChoice>?>(null) }
+    review?.let { selection ->
+        ReviewRestore(selection,fullZip,{ review = null },{ matches ->
+            matches.forEach { chosen.remove(it) }
+            review = null
+        }) {
+            review = null
+            restore(selection)
+        }
+    }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
         PageHeader(if (fullZip) "Backup files" else "Snapshot files", close)
         OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
@@ -49,6 +67,14 @@ internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, ful
             TextButton({ chosen.clear() }, enabled = chosen.isNotEmpty()) { Text("Clear selection") }
         }
         LazyColumn(Modifier.weight(1f)) {
+            recovery?.takeIf { it.damaged > 0 }?.let { plan ->
+                item {
+                    RecoverySuggestions(plan,chosen.values) { additions ->
+                        chosen.putAll(additions.associateBy { it.position })
+                        query = ""
+                    }
+                }
+            }
             if (results.isEmpty()) item { Text("No matching files.", Modifier.padding(vertical = 16.dp)) }
             items(results, key = { it.position }) { row ->
                 val checked = chosen.containsKey(row.position)
@@ -71,9 +97,35 @@ internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, ful
         Text((if (fullZip) "Reads the full ZIP again. " else "") +
             "Adds copies to Downloads/Cove/Restored. App settings stay unchanged.",
             Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        Button({ restore(chosen.values.toList()) }, Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        Button({ review = chosen.values.toList() }, Modifier.fillMaxWidth().padding(bottom = 12.dp),
             enabled = chosen.isNotEmpty()) {
-            Text(if (chosen.isEmpty()) "Restore selected" else "Restore ${chosen.size} · ${Formatter.formatShortFileSize(context, total)}")
+            Text(if (chosen.isEmpty()) "Review restore" else "Review ${chosen.size} · ${Formatter.formatShortFileSize(context, total)}")
         }
     }
+}
+
+@Composable
+internal fun RecoverySuggestions(plan: RecoverySelection, selected: Collection<SnapshotChoice>,
+    add: (List<SnapshotChoice>) -> Unit) {
+    var show by remember(plan) { mutableStateOf(false) }
+    OutlinedButton({ show = true },Modifier.fillMaxWidth()) {
+        Text("Missing or changed · ${plan.damaged}")
+    }
+    if (!show) return
+    val additions = plan.additions(selected)
+    AlertDialog(onDismissRequest = { show = false }, title = { Text("Find recovery copies") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Based on the last library check. Run Verify all first if files have moved or changed.")
+            Text("Missing or changed entries · ${plan.damaged}")
+            if (plan.noChecksum > 0) Text("No recorded checksum · ${plan.noChecksum}")
+            if (plan.absent > 0) Text("No matching backup entry · ${plan.absent}")
+            Text("Distinct matches · ${plan.candidates.size}")
+            Text("Cove matches by SHA-256 and size across the whole backup. Each match adds at most one copy. Your selections stay checked.")
+            Text("Review the selection before restoring. Copies are verified during restore. Original library entries stay unchanged.")
+        }
+    },confirmButton = {
+        TextButton({ add(additions); show = false },enabled = additions.isNotEmpty()) {
+            Text("Add to selection · ${additions.size}")
+        }
+    },dismissButton = { TextButton({ show = false }) { Text("Cancel") } })
 }

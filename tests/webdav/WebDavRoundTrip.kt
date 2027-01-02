@@ -135,15 +135,30 @@ class WebDavRoundTrip {
         target.save { out -> BackupArchive(settings.password).write(out, rows) }
         val catalog = BackupJobs.browseZip(app,settings,null,"sample.zip",{ true }) {}
         assertEquals(3,catalog.rows.size)
+        val missing = LibraryEntry(1,"content://fixture/unavailable","renamed.png","image/png",
+            rows[1].size,rows[1].sha256,"",0L,"{}","{}","Missing")
+        val selected = recoverySelection(catalog.rows,listOf(missing)).additions(emptyList())
+        assertEquals(listOf(catalog.rows[1]),selected)
+        val plan = planRestore(selected,listOf(missing),1000L) { "" }
+        assertEquals(3L,plan.total)
+        assertTrue(plan.verified.isEmpty())
         val output = android.net.Uri.withAppendedPath(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,"42")
         val bytes = ByteArrayOutputStream()
         val shadow = org.robolectric.Shadows.shadowOf(app.contentResolver)
-        org.robolectric.shadows.ShadowStatFs.registerStats(android.os.Environment.getExternalStorageDirectory(),900_000,800_000,800_000)
+        val destination = android.os.Environment.getExternalStorageDirectory()
         org.robolectric.shadows.ShadowStatFs.registerStats(app.cacheDir,900_000,800_000,800_000)
         DownloadsProvider.install(42)
         shadow.registerOutputStream(output,bytes)
         shadow.registerInputStreamSupplier(output) { bytes.toByteArray().inputStream() }
-        BackupJobs.restoreZipSelection(app,settings,catalog,listOf(catalog.rows[1]),{ true }) {}
+        org.robolectric.shadows.ShadowStatFs.registerStats(destination,900_000,0,0)
+        val failure = assertThrows(BackupIssue::class.java) {
+            BackupJobs.restoreZipSelection(app,settings,catalog,selected,{ true }) {}
+        }
+        assertTrue(failure.message.orEmpty().contains("Free up space"))
+        assertEquals(0,bytes.size())
+        assertTrue(app.library.entries.value.isEmpty())
+        org.robolectric.shadows.ShadowStatFs.registerStats(destination,900_000,800_000,800_000)
+        BackupJobs.restoreZipSelection(app,settings,catalog,selected,{ true }) {}
         assertEquals("two",bytes.toString())
         assertEquals("two.png",app.library.entries.value.single().name)
     }

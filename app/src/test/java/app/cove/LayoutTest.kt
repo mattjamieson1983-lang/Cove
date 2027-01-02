@@ -276,6 +276,7 @@ class LayoutTest {
             SnapshotChoice(4, "Glacier walk.mp4", "", "J. Kim", "Jasper", 98527011, "e")
         )
         render(392,844,"snapshot-files", content = { SnapshotContents(choices, {}) {} })
+        render(392,844,"zip-browser", content = { SnapshotContents(choices, {}, fullZip = true) {} })
     }
 
     @Test fun phoneQualityChoices() = renderQuality(360,1.1f,2,"quality")
