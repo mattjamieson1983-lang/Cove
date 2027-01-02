@@ -6,6 +6,7 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 | Release | What you can do |
 | --- | --- |
+| [2.12](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.12.0) | [Verify a folder against a file report](preservation.md#check-files-on-another-device) by size and checksum, even after renaming files. |
 | [2.11](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.11.0) | [Rebuild a damaged backup](preservation.md#rebuild-a-damaged-backup-from-local-files) from local originals without overwriting prior snapshots. |
 | [2.10](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.10.0) | [Find affected files](preservation.md#review-snapshot-verification-results) after a backup check and export the report. |
 | [2.9](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.9.0) | [Check stored media daily](preservation.md#verify-backup-media-on-a-schedule) in resumable batches as part of scheduled incremental backups. |
@@ -21,7 +22,6 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 ## Next priorities
 
-- **Portable manifests.** Check an exported checksum list on another device and match relocated originals.
 - **Recovery planning.** Show required space and conflicts before restoring large collections.
 
 These priorities can change as testing and user feedback reveal gaps. [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues) with your Cove version, Android version and storage provider. Leave out private URLs, passwords and backup contents.

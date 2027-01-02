@@ -203,6 +203,29 @@ class LayoutTest {
         })
     }
 
+    @Test fun reportComparison() = renderReportCheck(392,1f,"file-report-check")
+
+    @Test @Config(qualifiers = "w320dp-h844dp-xxhdpi")
+    fun compactReportComparison() = renderReportCheck(320,1.7f,"file-report-check-large-text")
+
+    private fun renderReportCheck(width: Int, scale: Float, screenshot: String) {
+        val names = listOf("Lake Louise.jpg","Moraine Lake.mp4","Valley of the Ten Peaks.png")
+        val rows = names.mapIndexed { i, name ->
+            val file = ReportItem(name,20000L,i.toString().repeat(64))
+            ReportMatch(file,if (i == 1) "Banff sunrise.mp4" else name)
+        }
+        val report = ReportCheck(rows,4,0)
+        render(width,844,screenshot, content = {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density,scale)) {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                    PageHeader("Check a file report") {}
+                    PortableMatches(report) {}
+                }
+            }
+        })
+    }
+
     @Test fun verificationReport() = renderAudit(392,1f,"snapshot-audit")
 
     @Test @Config(qualifiers = "w320dp-h844dp-xxhdpi")

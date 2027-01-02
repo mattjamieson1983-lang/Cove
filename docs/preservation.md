@@ -97,6 +97,19 @@ When you rename a folder, switch SD cards or reconnect a storage account, **Libr
 3. Check **Link new files** before applying. Turn it off to reconnect only missing files. If there are only new files, it starts enabled. Review the choice carefully if you have scheduled backups or sync.
 4. Tap **Apply changes**. Cove reads the chosen files again and saves read access to the folder. Reconnected entries keep their names, sources, tags, favourites and collections. Multiple entries with identical contents can share one file. The scan never moves or deletes media. If the library or files changed during review, scan again.
 
+## Check files on another device
+
+1. On your original device, choose **Library → Library health → Export file report → JSON**. Include all entries for a full review. Save the report somewhere safe. Even without optional details it contains file names, sizes and checksums.
+2. On the other device, choose **Library → Library health → Check a file report**. This works with an empty library. Select the original JSON report and then the folder containing the copied media.
+3. Wait for Cove to read the supported files in the folder and its subfolders. Cloud providers may download files as Cove checks them. This is a read-only comparison. It does not add files to the library, change the report or move media.
+4. Use **Needs attention** to see entries with no matches or no recorded checksum. Turn the filter off to review the matching files too. You can search by original name, current name or the beginning of a recorded SHA-256.
+
+<img src="screenshots/file-report-check.png" width="34%" alt="Cove compares a copied collection against a JSON file report and recognizes a renamed video">
+
+A match requires the same byte count and SHA-256. The original path is irrelevant, and one file can match several entries. A missing match means Cove could not confirm those bytes among the files it could read. Check access and the selected folder before assuming the copy is lost.
+
+Use a trusted report exported from Cove. Reports are limited to 50,000 entries and 32 MiB. Use **Verify archive folder** for Archive mode folders with SHA256SUMS instead. Use **Backup and restore** for ZIPs.
+
 ## Export a file report
 
 Run **Verify all**, then open **Library health → Export file report**. Select CSV for a spreadsheet or JSON for scripts. **Only flagged files** limits the export to changed, missing and unavailable entries. The default report covers the whole library, regardless of search filters.
