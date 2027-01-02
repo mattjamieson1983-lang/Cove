@@ -14,6 +14,11 @@ class Dav(BaseHTTPRequestHandler):
         if self.command!='HEAD': self.wfile.write(content)
     def do_PROPFIND(self):
         self.check()
+        if self.path == '/media/partial/':
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.reply(207, b'<d:multistatus xmlns:d="DAV:"><d:response><d:href>/media/partial/</d:href>'
+                       b'<d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response></d:multistatus>')
+            return
         assert self.path == '/media/'
         assert self.headers.get('Depth') == '1'
         assert b'propfind' in self.rfile.read(int(self.headers['Content-Length']))

@@ -11,6 +11,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WebDavRoundTrip {
+    @Test fun partialFolderListingStopsWebDavReadsAndSync() {
+        val endpoint = "https://127.0.0.1:" + System.getProperty("cove.fixture") + "/media/partial/"
+        val settings = BackupSettings("",endpoint,"test","fixture","temporary test phrase",false,true)
+        val folder = settings.folder(RuntimeEnvironment.getApplication())
+        assertThrows(BackupIssue::class.java) { folder.snapshots() }
+        assertThrows(BackupIssue::class.java) { folder.inventory() }
+        assertThrows(BackupIssue::class.java) {
+            MediaSync.scan(emptyList(),folder,settings.password,{ true }) {}
+        }
+    }
+
     @Test fun encryptedSnapshotOnTestWebDAV() {
         val endpoint = "https://127.0.0.1:" + System.getProperty("cove.fixture") + "/media/"
         val settings = BackupSettings("",endpoint,"test","fixture","temporary test phrase",false,true)
@@ -90,6 +101,11 @@ class WebDavRoundTrip {
         assertEquals(1,peerVault.verify(one))
 
         val prefs = app.backupPreferences
+        BackupJobs.verify(app,settings,full,{ true }) {}
+        val event = VerificationHistory.read(prefs).first()
+        assertEquals(CheckKind.SNAPSHOT,event.kind)
+        assertEquals(CheckResult.PASSED,event.result)
+        assertEquals(2,event.checked)
         val auditReport = peerVault.audit(full)
         assertEquals(2,auditReport.entries.size)
         assertEquals(0,auditReport.issues.size)
@@ -133,6 +149,11 @@ class WebDavRoundTrip {
                 fingerprint(bytes.inputStream()).first) { bytes.inputStream() }
         }
         target.save { out -> BackupArchive(settings.password).write(out, rows) }
+        BackupJobs.verifyZip(app,settings,null,"sample.zip",{ true }) {}
+        val event = VerificationHistory.read(app.backupPreferences).first()
+        assertEquals(CheckKind.ZIP,event.kind)
+        assertEquals(CheckResult.PASSED,event.result)
+        assertEquals(3,event.checked)
         val catalog = BackupJobs.browseZip(app,settings,null,"sample.zip",{ true }) {}
         assertEquals(3,catalog.rows.size)
         val missing = LibraryEntry(1,"content://fixture/unavailable","renamed.png","image/png",

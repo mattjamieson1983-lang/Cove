@@ -267,6 +267,14 @@ class LayoutTest {
         })
     }
 
+    @Test fun verificationHistory() {
+        val checks = listOf(CheckRecord(1796041800000L,CheckKind.SNAPSHOT,CheckResult.PASSED,32,32),
+            CheckRecord(1795955400000L,CheckKind.BATCH,CheckResult.PASSED,8,32),
+            CheckRecord(1795869000000L,CheckKind.SNAPSHOT,CheckResult.ISSUES,30,32),
+            CheckRecord(1795782600000L,CheckKind.ZIP,CheckResult.PASSED,30,30))
+        render(392,844,"backup-check-history",content = { BackupHistoryContents(checks,false,{},{}) })
+    }
+
     @Test fun snapshotSelection() {
         val choices = listOf(
             SnapshotChoice(0, "Morning at Lake Louise.jpg", "", "S. Patel", "Banff", 4281735, "a"),

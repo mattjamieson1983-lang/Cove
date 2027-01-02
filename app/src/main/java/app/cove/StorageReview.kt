@@ -44,66 +44,90 @@ internal fun storageReview(files: Map<String,Long>, expected: Map<String,StoredM
 
 internal fun isStorageRecord(name: String): Boolean {
     if (snapshotName.matches(name) || syncBatchName.matches(name) || blobName.matches(name)) return true
+    // A verification export can legitimately sit alongside its original snapshot.
+    if (name.endsWith("-verification.csv") && snapshotName.matches(name.removeSuffix("-verification.csv") + ".zip"))
+        return false
     if (listOf("cove-snapshot-", "cove-sync-", "cove-media-").any { name.startsWith(it,true) })
         throw BackupIssue("A backup record has an unexpected name. Check for renamed or incomplete files.")
     return false
 }
 
-/** Use only validated names. Never follow an href from a provider. Unknown lengths
- * stay unknown. A partial or ambiguous response cannot support a storage report. */
+/** Never follow a returned href. All requests resolve the validated name in the configured folder. */
 internal fun parseStorageListing(xml: String): Map<String, Long> {
     require(!xml.contains("<!DOCTYPE",true))
     val parser = Xml.newPullParser()
     parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
+    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES,true)
     parser.setInput(xml.reader())
     val result = mutableMapOf<String,Long>()
+    var root = false
     var inResponse = false
+    var inProperties = false
     var href: String? = null
     var size: Long? = null
     var failed = false
-    var root = false
+    var statusSeen = false
+    var propertyStatus = false
+    fun incomplete(): Nothing =
+        throw BackupIssue("WebDAV returned an incomplete or duplicate record. Check the folder and try again.")
     while (parser.next() != XmlPullParser.END_DOCUMENT) {
-        val tag = parser.name?.substringAfter(':') ?: continue
+        if (parser.eventType != XmlPullParser.START_TAG && parser.eventType != XmlPullParser.END_TAG) continue
+        val tag = parser.name
+        val depth = parser.depth
+        if (depth == 1 && (tag != "multistatus" || parser.namespace != "DAV:")) incomplete()
+        if (parser.namespace != "DAV:") continue
         if (parser.eventType == XmlPullParser.START_TAG) {
-            if (parser.depth == 1) {
-                require(tag == "multistatus" && !root)
-                root = true
-            }
             when {
+                depth == 1 -> {
+                    if (root) incomplete()
+                    root = true
+                }
                 tag == "response" -> {
-                    require(!inResponse && parser.depth == 2)
+                    if (inResponse || depth != 2) incomplete()
                     inResponse = true
                     href = null
                     size = null
                     failed = false
+                    statusSeen = false
                 }
-                inResponse && tag == "href" && parser.depth == 3 -> {
-                    require(href == null)
-                    href = parser.nextText().trim()
+                tag == "href" && depth <= 3 -> {
+                    if (!inResponse || depth != 3 || href != null) incomplete()
+                    href = parser.nextText().trim().ifEmpty { incomplete() }
                 }
-                inResponse && tag == "getcontentlength" -> {
+                tag == "propstat" -> {
+                    if (!inResponse || inProperties || depth != 3) incomplete()
+                    inProperties = true
+                    propertyStatus = false
+                }
+                inProperties && tag == "getcontentlength" && depth == 5 -> {
                     val bytes = parser.nextText().trim()
                     if (bytes.isNotEmpty()) {
-                        val parsed = bytes.toLong()
-                        require(parsed >= 0 && (size == null || size == parsed))
+                        val parsed = bytes.toLongOrNull() ?: incomplete()
+                        if (parsed < 0 || (size != null && size != parsed)) incomplete()
                         size = parsed
                     }
                 }
-                inResponse && tag == "status" -> {
-                    val code = parser.nextText().trim().split(Regex("\\s+")).getOrNull(1)?.toIntOrNull() ?: 0
+                tag == "status" && depth <= 4 -> {
+                    if (!inResponse || depth != (if (inProperties) 4 else 3)) incomplete()
+                    val code = parser.nextText().trim().split(Regex("\\s+")).getOrNull(1)?.toIntOrNull() ?: incomplete()
+                    if (!inProperties && code !in 200..299) incomplete()
                     if (code !in 200..299) failed = true
+                    if (inProperties) propertyStatus = true
+                    statusSeen = true
                 }
+                tag == "error" && depth <= 3 -> incomplete()
             }
-        } else if (parser.eventType == XmlPullParser.END_TAG && tag == "response") {
-            require(inResponse)
+        } else if (tag == "propstat") {
+            if (!propertyStatus) incomplete()
+            inProperties = false
+        } else if (tag == "response") {
+            if (!inResponse || !statusSeen) incomplete()
             inResponse = false
-            val name = android.net.Uri.decode(requireNotNull(href).substringAfterLast('/'))
-            if (isStorageRecord(name)) {
-                if (failed || result.put(name,size ?: -1) != null)
-                    throw BackupIssue("WebDAV returned an incomplete or duplicate record. Check the folder and try again.")
-            }
+            val path = href ?: incomplete()
+            val name = android.net.Uri.decode(path.substringAfterLast('/'))
+            if (isStorageRecord(name) && (failed || result.put(name,size ?: -1) != null)) incomplete()
         }
     }
-    require(root && !inResponse)
+    if (!root || inResponse) incomplete()
     return result
 }

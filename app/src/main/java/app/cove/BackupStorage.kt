@@ -380,8 +380,13 @@ object BackupJobs {
             }
             return VerifiedZip(count, total, state != null)
         }
-        if (local != null) app.openBackup(local).use(::verify)
-        else DavTarget(settings, remote).read(::verify)
+        VerificationHistory.track(app.backupPreferences,CheckKind.ZIP,active,
+            { start, result: VerifiedZip ->
+                start.copy(result=CheckResult.PASSED,checked=result.files,total=result.files)
+            }) {
+            if (local != null) app.openBackup(local).use(::verify)
+            else DavTarget(settings, remote).read(::verify)
+        }
     }
 
     internal fun browse(app: CoveApp, settings: BackupSettings, snapshot: String,
@@ -435,7 +440,13 @@ object BackupJobs {
 
     internal fun verify(app: CoveApp, settings: BackupSettings, snapshot: String,
         active: () -> Boolean, status: (String) -> Unit) = exclusive {
-        IncrementalBackup(settings.folder(app), settings.password, active, status).audit(snapshot)
+        VerificationHistory.track(app.backupPreferences,CheckKind.SNAPSHOT,active,
+            { start, report: SnapshotAudit ->
+                start.copy(result=if (report.issues.isEmpty()) CheckResult.PASSED else CheckResult.ISSUES,
+                    checked=report.unique-report.affected,total=report.unique)
+            }) {
+            IncrementalBackup(settings.folder(app), settings.password, active, status).audit(snapshot)
+        }
     }
 
     internal fun schedule(app: CoveApp, settings: BackupSettings?) {

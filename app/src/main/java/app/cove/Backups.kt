@@ -72,6 +72,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
     var catalog by remember { mutableStateOf(emptyList<SnapshotChoice>()) }
     var zipCatalog by remember { mutableStateOf<FullZipCatalog?>(null) }
     var audit by remember(mode,remote,tree,endpoint,username,snapshot) { mutableStateOf<SnapshotAudit?>(null) }
+    var history by remember { mutableStateOf(false) }
     var showAudit by remember { mutableStateOf(false) }
     var coverage by remember { mutableStateOf<SnapshotCoverage?>(null) }
     var storage by remember { mutableStateOf<StorageReview?>(null) }
@@ -373,6 +374,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
             }
             if (scheduled) TextButton({ launch("disable") }) { Text("Turn off automatic backups") }
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            TextButton({ history = true }) { Text("Check history") }
             SectionTitle("Verify or restore")
             Text("Open a trusted Cove backup to add copies to Downloads/Cove/Restored. " +
                 "Use the archive passphrase above if encrypted.", color = colors.onSurfaceVariant)
@@ -408,6 +410,7 @@ fun Backups(app: CoveApp, back: () -> Unit, selected: Set<Long> = emptySet()) {
         Spacer(Modifier.height(20.dp))
     }
 
+    if (history) BackupHistoryDialog(prefs) { history = false }
     if (work == null && showAudit) audit?.let { result ->
         SnapshotAuditDialog(app,result,{ showAudit = false }) {
             showAudit = false

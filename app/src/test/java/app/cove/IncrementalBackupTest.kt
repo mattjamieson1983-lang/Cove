@@ -89,7 +89,14 @@ class IncrementalBackupTest {
         assertThrows(InterruptedIOException::class.java) { prefs.checkBackupMedia(vault,name) { false } }
         assertEquals(order[0],prefs.getString(MEDIA_CURSOR,null))
         folder.storage[order[1]] = original
+        val interrupted = VerificationHistory.read(prefs).first()
+        assertEquals(CheckKind.BATCH,interrupted.kind)
+        assertEquals(CheckResult.FAILED,interrupted.result)
         assertTrue(prefs.checkBackupMedia(vault,name) { true }.contains("Checked 2 media ZIPs"))
+        val resumed = VerificationHistory.read(prefs).first()
+        assertEquals(CheckKind.BATCH,resumed.kind)
+        assertEquals(CheckResult.PASSED,resumed.result)
+        assertEquals(2,resumed.checked)
         assertFalse(prefs.contains(MEDIA_CURSOR))
         assertEquals(3,vault.verify(name))
     }
@@ -700,16 +707,40 @@ class IncrementalBackupTest {
         assertEquals(1,folder.objects().size)
     }
 
-    @Test fun webDavListingIgnoresForeignPathsAndRejectsDoctype() {
+    @Test fun webDavListingReadsOnlyDistinctVerifiedResponsesAndRejectsPartialResults() {
         val name = "cove-snapshot-20260101-140055-abcd1234.zip"
-        val xml = """<d:multistatus xmlns:d="DAV:"><d:href>/folder/$name</d:href>
-            <d:href>/wrong.bin</d:href><d:href>/folder/$name</d:href><d:href>../unsafe.zip</d:href></d:multistatus>"""
-        assertEquals(listOf(name),parseSnapshotNames(xml))
         val batch = "cove-sync-" + "b".repeat(32) + ".zip"
-        val both = xml.replace("wrong.bin",batch)
-        assertEquals(listOf(batch),parseSnapshotNames(both,syncBatchName))
+        fun xml(body: String) = """<d:multistatus xmlns:d="DAV:">$body</d:multistatus>"""
+        fun response(file: String, code: Int=200) =
+            """<d:response><d:href>/folder/$file</d:href><d:status>HTTP/1.1 $code</d:status></d:response>"""
+        val both = xml(response(name) + response("readme.txt") + response(batch.replaceFirst("c","%63")))
         assertEquals(listOf(name),parseSnapshotNames(both))
-        assertThrows(IllegalArgumentException::class.java) { parseSnapshotNames("<!DOCTYPE a>$xml") }
+        assertEquals(listOf(batch),parseSnapshotNames(both,syncBatchName))
+        val export = name.removeSuffix(".zip") + "-verification.csv"
+        assertEquals(listOf(name),parseSnapshotNames(xml(response(name) + response(export))))
+        assertTrue(parseSnapshotNames(xml("")).isEmpty())
+        assertThrows(IllegalArgumentException::class.java) { parseSnapshotNames("<!DOCTYPE a>$both") }
+        for (bad in listOf(xml(response(name) + response("",507)),xml(response(name,403)),
+            xml(response(batch)+response(batch.replaceFirst("c","%63"))),
+            xml("""<d:href>/folder/$name</d:href>"""),xml("""<d:response><d:href>/folder/$name</d:href></d:response>"""),
+            xml(response("cove-sync-partial.zip")),xml(response(name) + "<d:error/>"),
+            xml(response(name)).replace("DAV:","unrelated"))) {
+            assertThrows(BackupIssue::class.java) { parseSnapshotNames(bad) }
+            assertThrows(BackupIssue::class.java) { parseSnapshotNames(bad,syncBatchName) }
+            assertThrows(BackupIssue::class.java) { parseStorageListing(bad) }
+        }
+    }
+
+    @Test fun webDavPropertyProblemsCannotBeCountedAsSuccessfulBackupReads() {
+        val name = "cove-snapshot-20260101-140055-abcd1234.zip"
+        val xml = """<multistatus xmlns="DAV:"><response><href>/cove/$name</href>
+            <propstat><prop><resourcetype/></prop><status>HTTP/1.1 200 OK</status></propstat>
+            <propstat><prop><getcontentlength/></prop><status>HTTP/1.1 403 Forbidden</status></propstat>
+            </response></multistatus>"""
+        assertThrows(BackupIssue::class.java) { parseSnapshotNames(xml) }
+        assertThrows(BackupIssue::class.java) { parseStorageListing(xml) }
+        assertThrows(BackupIssue::class.java) { parseSnapshotNames(xml.replace("<status>HTTP/1.1 403 Forbidden</status>","")) }
+        assertTrue(parseSnapshotNames(xml.replace(name,"")).isEmpty())
     }
 
     @Test fun repairKeepsCatalogIdentityAndEditsAndNeverWritesToDamagedUri() {

@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.util.Xml
 import androidx.core.net.toUri
 import java.io.*
 import okhttp3.Credentials
@@ -12,7 +11,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.xmlpull.v1.XmlPullParser
 
 internal fun BackupSettings.folder(context: Context): BackupFolder =
     if (remote) WebDavFolder(this) else TreeFolder(context, tree.toUri())
@@ -110,18 +108,5 @@ private class WebDavFolder(private val settings: BackupSettings) : BackupFolder 
     }
 }
 
-internal fun parseSnapshotNames(xml: String, pattern: Regex = snapshotName): List<String> {
-    require(!xml.contains("<!DOCTYPE", true))
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
-    parser.setInput(xml.reader())
-    val names = mutableSetOf<String>()
-    while (parser.next() != XmlPullParser.END_DOCUMENT) {
-        if (parser.eventType == XmlPullParser.START_TAG && parser.name.substringAfter(':') == "href") {
-            // Only the validated basename is used. All operations stay in the configured directory.
-            val candidate = parser.nextText().substringAfterLast('/')
-            if (pattern.matches(candidate)) names.add(candidate)
-        }
-    }
-    return names.sortedDescending()
-}
+internal fun parseSnapshotNames(xml: String, pattern: Regex = snapshotName): List<String> =
+    parseStorageListing(xml).keys.filter(pattern::matches).sortedDescending()

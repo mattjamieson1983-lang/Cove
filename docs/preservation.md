@@ -170,6 +170,8 @@ For a remote backup, budget for two full reads of the ZIP. The displayed size co
 
 ## Review a restore
 
+<img src="screenshots/restore-plan.png" width="32%" alt="Review storage and deselect verified library matches before restoring">
+
 In **Backup and restore**, choose **Choose files to restore** for a full ZIP or an incremental snapshot. Select files, then tap **Review**. The estimate includes every copy you select, even if several entries share a backup ZIP.
 
 - Check the expanded size and the current free space. If Cove detects a shortage, edit the selection or free up space first. Leave some extra room for system storage and other apps.
@@ -178,6 +180,8 @@ In **Backup and restore**, choose **Choose files to restore** for a full ZIP or 
 - Tap **Restore copies** to add the selected files to Downloads/Cove/Restored. Existing files and app settings stay in place. Android may adjust names for files that already exist. A full ZIP is read again during restore, including files you did not select.
 
 ## Select copies of missing or changed files
+
+<img src="screenshots/recovery.png" width="32%" alt="Select matching backup files using results from the last library check">
 
 1. Run **Library → Verify all**. If a folder is unavailable, reconnect it and check again. Cove keeps unavailable entries separate from missing files.
 2. In **Backup and restore**, open a full ZIP or an incremental snapshot with **Choose files to restore**. If the library has missing or changed entries, tap **Missing or changed** above the list.
@@ -200,7 +204,7 @@ Use **Settings → Backup and restore → Incremental** for a growing collection
 
 **Keep the entire backup folder together.** A snapshot ZIP refers to shared `cove-media-*.zip` files. Deleting one media ZIP can break many snapshots. Removing an item from Library leaves earlier snapshots intact. New or interrupted uploads can leave unreferenced files. Use **Start a new set** to re-upload the library after losing the previous index or changing the passphrase. Keep the old set until you have checked its replacement.
 
-For WebDAV, use a server that supports HTTPS GET, streamed PUT and HEAD. Folder browsing uses a depth-one PROPFIND request. If listing is unavailable, enter the exact snapshot name. Android folder providers need persistent access, stable file names and directory listings. Full ZIP and incremental backups run in one direction. For exchanging new media between devices, use Sync.
+For WebDAV, use a server that supports HTTPS GET, streamed PUT and HEAD. Folder browsing uses a depth-one PROPFIND request. Cove checks WebDAV response statuses and duplicate backup names before listing snapshots, reviewing storage or syncing. If the provider reports a partial listing, check folder access and server limits, then try again. If listing is unavailable, enter the exact snapshot name. Android folder providers need persistent access, stable file names and directory listings. Full ZIP and incremental backups run in one direction. For exchanging new media between devices, use Sync.
 
 ### Daily backups
 
@@ -222,6 +226,18 @@ Choose **Settings → Backup and restore → Incremental**, select a snapshot an
 The summary counts unique ZIPs. The list includes every file that depends on each ZIP. Search by file name, media ZIP or the beginning of a recorded SHA-256. Turn off **Needs attention** to show successful checks too. If the index itself cannot be read, check the passphrase and folder. Cove cannot produce a reliable file list without opening the index.
 
 **Export CSV** saves the complete report, including rows hidden by a filter. The file contains snapshot and media ZIP names, expected byte counts, original SHA-256 values, results and the UTC completion time. Keep it private. Verification leaves the backup and library unchanged.
+
+## Review backup check history
+
+Go to **Backup and restore → Check history** for the latest 30 backup checks on this device, newest first. The history covers **Verify snapshot**, full ZIP verification and scheduled media batches. It does not include library checks, restores or automatic checks while writing a new backup.
+
+- **Verified** means this check completed successfully. A scheduled check only covers one batch. Verify the snapshot manually to check all its media at once.
+- **Needs attention** means one or more media ZIPs did not pass the snapshot check. Verify the snapshot again to see a file-by-file report.
+- **Stopped** or **Couldn’t finish** means the check did not complete. Check access and try again. **No completion recorded** may mean a check is running, Android interrupted the app or Cove could not save the result.
+
+Cove records the start time, type, outcome and counts. The list omits file names, checksums, locations, URLs and credentials. It cannot identify a particular backup or guarantee that files stayed intact after the check. **Clear check history** removes the summaries. Daily checks, backup data and library files stay in place.
+
+<img src="screenshots/backup-check-history.png" width="34%" alt="Recent snapshot, scheduled media and full ZIP checks">
 
 ## Rebuild a damaged backup from local files
 

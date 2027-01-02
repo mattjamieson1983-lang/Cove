@@ -23,13 +23,19 @@ internal fun SharedPreferences.checkBackupMedia(vault: IncrementalBackup, name: 
     if (!active()) throw InterruptedIOException()
     val previous = getString(MEDIA_CURSOR,null)?.takeIf(blobName::matches)
     try {
-        val result = vault.verifyBatch(name,previous) { next ->
-            if (!active()) throw InterruptedIOException()
-            commitChecked {
-                if (next == null) remove(MEDIA_CURSOR) else putString(MEDIA_CURSOR,next)
+        val result = VerificationHistory.track(this,CheckKind.BATCH,active,
+            { start, batch: BatchCheck ->
+                start.copy(result=CheckResult.PASSED,checked=batch.count,total=batch.total)
+            }) {
+            val batch = vault.verifyBatch(name,previous) { next ->
+                if (!active()) throw InterruptedIOException()
+                commitChecked {
+                    if (next == null) remove(MEDIA_CURSOR) else putString(MEDIA_CURSOR,next)
+                }
             }
+            if (!active()) throw InterruptedIOException()
+            batch
         }
-        if (!active()) throw InterruptedIOException()
         return result.message()
     } catch (cancelled: InterruptedIOException) {
         throw cancelled
