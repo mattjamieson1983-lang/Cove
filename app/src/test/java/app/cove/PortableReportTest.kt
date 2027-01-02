@@ -24,6 +24,19 @@ class PortableReportTest {
         return parseFileReport(output.toByteArray().inputStream()) { true }
     }
 
+    @Test fun exportSelectsOnlyMatchingBackupBytesAndNeverUsesTheReportPath() {
+        val rows = roundTrip(listOf(original.copy(name="../elsewhere.jpg"),original.copy(id=2,name="new.jpg"),
+            original.copy(id=3,sha256=""),original.copy(id=4,size=original.size+8)))
+        val first = SnapshotChoice(0,"other.jpg","","","",original.size,sha)
+        val exact = first.copy(position=1,name="new.jpg")
+        val result = reportSelection(listOf(first,exact),rows)
+        assertEquals(4,result.requested)
+        assertEquals(1,result.absent)
+        assertEquals(1,result.noChecksum)
+        assertEquals(listOf(exact),result.additions(emptyList()))
+        assertTrue(result.additions(listOf(first)).isEmpty())
+    }
+
     @Test fun matchesRenamedFilesAndRetainsAllReportEntries() {
         val rows = roundTrip(listOf(original,original.copy(id=2,name="new.jpg"),original.copy(id=3,sha256=""),
             original.copy(id=4,sha256="0".repeat(64))))

@@ -189,6 +189,17 @@ In **Backup and restore**, choose **Choose files to restore** for a full ZIP or 
 4. Tap **Add to selection**. Cove keeps your manual choices, clears the search and adds at most one copy per distinct match. It prefers the original name when several backup entries share a checksum and size.
 5. Adjust the checked rows, tap **Review**, then **Restore copies**. Cove verifies each new file and adds it to the library. Existing originals and library entries stay unchanged. To reconnect existing library entries instead, use **Repair from snapshot** with an incremental backup.
 
+## Restore from a file report
+
+A Cove JSON file report can serve as a selection list for an existing backup. This works on a new device without the original library.
+
+1. On the original device, run **Library → Verify all**. Open **Library health → Export file report** and save a JSON report somewhere you can access on the new phone. Keep the actual backup too. The JSON file contains no media.
+2. On the new phone, open **Backup and restore**. Locate your full ZIP or incremental snapshot, provide its passphrase if needed and choose **Choose files to restore**.
+3. Tap **Select from JSON report** and choose the report. Check the number of distinct matches and the counts for missing checksums or absent entries. Cove matches SHA-256 and size across the entire backup. One selected copy can cover several report entries.
+4. Tap **Add to selection** to keep existing choices and add the matching files. Adjust the selection, then tap **Review** to check the space needed. If everything looks right, tap **Restore copies**.
+
+The report never tells Cove where to read or write files. Names and metadata for restored copies come from the backup. Cove checks every restored file before adding it to the library. The report limits are the same as for [checking files on another device](#check-files-on-another-device).
+
 ## Incremental backups and repair
 
 Use **Settings → Backup and restore → Incremental** for a growing collection. A dedicated folder per device makes it easier to keep all the files together.

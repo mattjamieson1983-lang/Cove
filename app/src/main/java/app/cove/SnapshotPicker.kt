@@ -67,7 +67,13 @@ internal fun SnapshotContents(rows: List<SnapshotChoice>, close: () -> Unit, ful
             TextButton({ chosen.clear() }, enabled = chosen.isNotEmpty()) { Text("Clear selection") }
         }
         LazyColumn(Modifier.weight(1f)) {
-            recovery?.takeIf { it.damaged > 0 }?.let { plan ->
+            item {
+                ReportSelection(app,rows,chosen.values) { additions ->
+                    chosen.putAll(additions.associateBy { it.position })
+                    query = ""
+                }
+            }
+            recovery?.takeIf { it.requested > 0 }?.let { plan ->
                 item {
                     RecoverySuggestions(plan,chosen.values) { additions ->
                         chosen.putAll(additions.associateBy { it.position })
@@ -109,14 +115,24 @@ internal fun RecoverySuggestions(plan: RecoverySelection, selected: Collection<S
     add: (List<SnapshotChoice>) -> Unit) {
     var show by remember(plan) { mutableStateOf(false) }
     OutlinedButton({ show = true },Modifier.fillMaxWidth()) {
-        Text("Missing or changed · ${plan.damaged}")
+        Text("Missing or changed · ${plan.requested}")
     }
-    if (!show) return
+    if (show) RecoveryReview(plan,selected,false,{ show = false },add)
+}
+
+@Composable
+internal fun RecoveryReview(plan: RecoverySelection, selected: Collection<SnapshotChoice>, fromReport: Boolean,
+    close: () -> Unit, add: (List<SnapshotChoice>) -> Unit) {
     val additions = plan.additions(selected)
-    AlertDialog(onDismissRequest = { show = false }, title = { Text("Find recovery copies") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text(if (fromReport) "Report matches" else "Find recovery copies") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Based on the last library check. Run Verify all first if files have moved or changed.")
-            Text("Missing or changed entries · ${plan.damaged}")
+            if (fromReport) {
+                Text("Report entries · ${plan.requested}")
+                Text("Cove uses names and checksums from the report to select backup copies. No files or settings are imported from the report.")
+            } else {
+                Text("Based on the last library check. Run Verify all first if files have moved or changed.")
+                Text("Missing or changed entries · ${plan.requested}")
+            }
             if (plan.noChecksum > 0) Text("No recorded checksum · ${plan.noChecksum}")
             if (plan.absent > 0) Text("No matching backup entry · ${plan.absent}")
             Text("Distinct matches · ${plan.candidates.size}")
@@ -124,8 +140,8 @@ internal fun RecoverySuggestions(plan: RecoverySelection, selected: Collection<S
             Text("Review the selection before restoring. Copies are verified during restore. Original library entries stay unchanged.")
         }
     },confirmButton = {
-        TextButton({ add(additions); show = false },enabled = additions.isNotEmpty()) {
+        TextButton({ add(additions); close() },enabled = additions.isNotEmpty()) {
             Text("Add to selection · ${additions.size}")
         }
-    },dismissButton = { TextButton({ show = false }) { Text("Cancel") } })
+    },dismissButton = { TextButton(close) { Text("Cancel") } })
 }

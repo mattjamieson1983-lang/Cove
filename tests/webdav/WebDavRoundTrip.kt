@@ -160,6 +160,11 @@ class WebDavRoundTrip {
             rows[1].size,rows[1].sha256,"",0L,"{}","{}","Missing")
         val selected = recoverySelection(catalog.rows,listOf(missing)).additions(emptyList())
         assertEquals(listOf(catalog.rows[1]),selected)
+        val exported = ByteArrayOutputStream()
+        writeLibraryReport(exported,listOf(missing),ReportFormat.JSON,false)
+        val report = parseFileReport(exported.toByteArray().inputStream()) { true }
+        val fromReport = reportSelection(catalog.rows,report).additions(emptyList())
+        assertEquals(selected,fromReport)
         val plan = planRestore(selected,listOf(missing),1000L) { "" }
         assertEquals(3L,plan.total)
         assertTrue(plan.verified.isEmpty())
@@ -179,7 +184,7 @@ class WebDavRoundTrip {
         assertEquals(0,bytes.size())
         assertTrue(app.library.entries.value.isEmpty())
         org.robolectric.shadows.ShadowStatFs.registerStats(destination,900_000,800_000,800_000)
-        BackupJobs.restoreZipSelection(app,settings,catalog,selected,{ true }) {}
+        BackupJobs.restoreZipSelection(app,settings,catalog,fromReport,{ true }) {}
         assertEquals("two",bytes.toString())
         assertEquals("two.png",app.library.entries.value.single().name)
     }
