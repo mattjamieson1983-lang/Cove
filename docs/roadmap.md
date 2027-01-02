@@ -6,6 +6,7 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 | Release | What you can do |
 | --- | --- |
+| [2.16](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.16.0) | [Copy selected media](preservation.md#export-verified-copies-to-a-folder) into a new folder, verify each copy and save portable checksums. |
 | [2.15](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.15.0) | [Restore from a file report](preservation.md#restore-from-a-file-report) without the original device or library. |
 | [2.14](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.14.0) | [Review backup checks](preservation.md#review-backup-check-history) on this device and identify interrupted checks. |
 | [2.13](https://github.com/mattjamieson1983-lang/Cove/releases/tag/v2.13.0) | [Review restore space](preservation.md#review-a-restore) and [select copies of missing or changed files](preservation.md#select-copies-of-missing-or-changed-files). |
@@ -25,6 +26,6 @@ The goal is to keep a collection usable after a source disappears, a file moves 
 
 ## Next priorities
 
-- **Integrity.** Verify newly written copies when exporting a collection to another folder.
+- **Media viewer.** Open images, video and audio full-screen inside Cove. Support video in picture-in-picture and optional Chromecast playback while keeping local viewing fast and lightweight.
 
 These priorities can change as testing and user feedback reveal gaps. [Report an issue](https://github.com/mattjamieson1983-lang/Cove/issues) with your Cove version, Android version and storage provider. Leave out private URLs, passwords and backup contents.

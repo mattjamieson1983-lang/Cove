@@ -54,6 +54,7 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
     var similar by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf<List<LibraryEntry>?>(null) }
     var removing by remember { mutableStateOf(false) }
     var limits by remember { mutableStateOf(false) }
     var dashboard by rememberSaveable { mutableStateOf(false) }
@@ -162,6 +163,7 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
         } else Row(Modifier.horizontalScroll(rememberScrollState())) {
             TextButton({ selected = visible.map { it.id }.toSet() }) { Text("Select all") }
             TextButton({ verify(active) }, enabled = verification == null) { Text("Verify") }
+            TextButton({ exporting = active },enabled = verification == null && active.isNotEmpty()) { Text("Copy to folder") }
             TextButton({ val ids = selected; scope.launch(Dispatchers.IO) { app.library.edit(ids, favorite = true) } }) { Text("Favourite") }
             TextButton({ removing = true }) { Text("Remove") }
         }
@@ -222,6 +224,7 @@ internal fun LibraryScreen(app: CoveApp, back: () -> Unit, seed: String = "", ba
         editing = false
     }
     if (importing) LibraryImport(app, seed) { importing = false }
+    exporting?.let { FolderExportDialog(app,it) { exporting = null } }
     if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("Remove from library?") },
         text = { Text("Removes these entries from the catalog and future backups. The original files stay where they are.") },
         confirmButton = { TextButton({

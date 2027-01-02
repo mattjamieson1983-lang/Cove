@@ -60,6 +60,17 @@ Tap a library entry and choose **File history**. The most recent result appears 
 - **Reconnected in folder** and **Repaired from snapshot** record successful changes to the link for that entry. The previous file is left alone.
 - Cove stores up to 20 recent results per entry on this device. Repeated identical results share a row with a count and dates. After upgrading, only the latest previously dated check can be carried over. Removing a library entry clears its history. Backups, sync and file reports omit this timeline.
 
+## Export verified copies to a folder
+
+Use this when you want plain media files for a computer, another app or an external drive. Copies are **unencrypted**. For a protected backup with library metadata, use [Backup and restore](#back-up-and-restore).
+
+1. In **Library**, press and hold a file and select the entries to export. Use **Select all** to include every file in the current view.
+2. Tap **Verify** and wait for the check to finish. Fix missing or changed files before exporting, or clear them from the selection.
+3. Tap **Copy to folder** and check the total size. Pick an Android folder with enough space. Cove creates a new subfolder and numbers each file to keep duplicates separate. It checks the source as it copies, then reads the destination and checks its length and SHA-256. Reading remote copies again may use data.
+4. Wait for the success message. After every copy passes, Cove writes and checks **SHA256SUMS**. To check the folder later, use **Library health → Verify archive folder** or run `sha256sum -c SHA256SUMS` inside it on a computer. Some providers name the file `SHA256SUMS.bin`.
+
+A stopped or failed export can leave files in the new folder. Keep your originals and treat an incomplete folder as unverified. Each selection can contain up to 10,000 verified files. Library metadata, settings and sidecar files are excluded.
+
 ## Verify an archive folder
 
 Choose **Library health → Verify archive folder** and select one Archive mode folder, at the level containing `SHA256SUMS`. This is a read-only check. It uses the files listed by the Android storage provider and keeps no new folder permission. A cloud provider may need to transfer the full contents.
@@ -190,6 +201,8 @@ In **Backup and restore**, choose **Choose files to restore** for a full ZIP or 
 5. Adjust the checked rows, tap **Review**, then **Restore copies**. Cove verifies each new file and adds it to the library. Existing originals and library entries stay unchanged. To reconnect existing library entries instead, use **Repair from snapshot** with an incremental backup.
 
 ## Restore from a file report
+
+<img src="screenshots/report-selection.png" width="32%" alt="Review distinct report matches and missing entries before selecting backup copies">
 
 A Cove JSON file report can serve as a selection list for an existing backup. This works on a new device without the original library.
 
